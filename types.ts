@@ -1,0 +1,77 @@
+/*
+ * Vencord, a Discord client mod
+ * Copyright (c) 2026 Vendicated and contributors
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+import type { FluxStore } from "@vencord/discord-types";
+
+export const SUPPORTED_TASKS = [
+    "WATCH_VIDEO",
+    "PLAY_ON_DESKTOP",
+    "STREAM_ON_DESKTOP",
+    "PLAY_ACTIVITY",
+    "WATCH_VIDEO_ON_MOBILE",
+] as const;
+
+export type SupportedTaskName = (typeof SUPPORTED_TASKS)[number];
+
+export interface QuestTaskConfigEntry {
+    eventName?: string;
+    target: number;
+    applications?: Array<{ id: string }>;
+}
+
+export interface QuestTaskConfig {
+    type?: number;
+    tasks: Partial<Record<string, QuestTaskConfigEntry>>;
+}
+
+export interface QuestUserStatus {
+    questId?: string;
+    enrolledAt: string | null;
+    completedAt: string | null;
+    claimedAt: string | null;
+    streamProgressSeconds?: number;
+    progress?: Record<string, { value: number }>;
+}
+
+export interface Quest {
+    id: string;
+    config: {
+        configVersion?: number;
+        expiresAt: string;
+        application?: {
+            id: string;
+            name?: string;
+        };
+        messages: {
+            questName: string;
+            gameTitle?: string;
+        };
+        taskConfig?: QuestTaskConfig;
+        taskConfigV2?: QuestTaskConfig;
+    };
+    userStatus?: QuestUserStatus | null;
+}
+
+export interface QuestsStoreType extends FluxStore {
+    quests: Map<string, Quest>;
+    getQuest(questId: string): Quest | undefined;
+}
+
+export interface QuestProgressState {
+    questId: string;
+    questName: string;
+    taskName: SupportedTaskName;
+    secondsDone: number;
+    secondsNeeded: number;
+}
+
+export interface QuestRunnerOptions {
+    autoAccept: boolean;
+    autoComplete: boolean;
+    completeStreamQuests: boolean;
+    desktopNotification: boolean;
+    playNotificationSound: boolean;
+}
