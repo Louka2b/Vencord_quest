@@ -6,7 +6,7 @@
 
 import { showNotification } from "@api/Notifications";
 import { Logger } from "@utils/Logger";
-import { findByCodeLazy, findLazy, findStoreLazy } from "@webpack";
+import { findByCodeLazy, findStoreLazy } from "@webpack";
 import {
     ApplicationStreamingStore,
     ChannelStore,
@@ -32,7 +32,27 @@ const logger = new Logger("AutoQuest", "#f23f42");
 export const QUEST_PAGE = "/quest-home";
 const ENROLL_COOLDOWN_MS = 10 * 60 * 1000;
 
-export const QuestsStore = findStoreLazy("QuestsStore") as QuestsStoreType;
+export const QuestsStore = findStoreLazy("QuestStore") as QuestsStoreType;
+
+let questStoreCache: QuestsStoreType | null | undefined;
+
+export function getQuestStore(): QuestsStoreType | null {
+    if (questStoreCache) return questStoreCache;
+    try {
+        const wp = Vencord.Webpack;
+        const found =
+            (wp.findStore("QuestStore") as QuestsStoreType | undefined)
+            ?? (wp.findStore("QuestsStore") as QuestsStoreType | undefined)
+            ?? (wp.find(m => typeof m?.getQuest === "function" && m?.quests instanceof Map) as QuestsStoreType | undefined)
+            ?? null;
+        if (found) {
+            questStoreCache = found;
+        }
+        return found;
+    } catch {
+        return null;
+    }
+}
 
 const fetchCurrentQuestsNative = findByCodeLazy("QUESTS_FETCH_CURRENT_QUESTS_BEGIN") as () => Promise<unknown>;
 const enrollInQuestNative = findByCodeLazy('type:"QUESTS_ENROLL_BEGIN",') as (
@@ -43,10 +63,14 @@ const enrollInQuestNative = findByCodeLazy('type:"QUESTS_ENROLL_BEGIN",') as (
         sourceQuestContent: number;
     }
 ) => Promise<{ type?: string } | undefined>;
-const QuestCTA = findLazy(m => !!m?.START_QUEST && !!m?.ACCEPT_QUEST) as {
-    START_QUEST: string;
-    ACCEPT_QUEST: string;
-};
+
+function getQuestCTA(): { START_QUEST?: string; ACCEPT_QUEST?: string } | null {
+    try {
+        return Vencord.Webpack.find(m => !!m?.START_QUEST && !!m?.ACCEPT_QUEST) ?? null;
+    } catch {
+        return null;
+    }
+}
 
 let soundModuleCache: { playSound?: (name: string, volume?: number) => void } | null | undefined;
 
@@ -125,7 +149,8 @@ export function isQuestClaimable(quest: Quest): boolean {
 }
 
 export function getAllQuests(): Quest[] {
-    const questsMap = QuestsStore?.quests;
+    const store = getQuestStore();
+    const questsMap = store?.quests;
     if (!questsMap) return [];
     return Array.from(questsMap.values());
 }
@@ -261,9 +286,10 @@ class QuestRunner {
         logger.info(`Auto-accepting quest "${questName}" (${quest.id}, ${taskName})`);
 
         try {
+            const questCTA = getQuestCTA();
             const cta = taskName === "WATCH_VIDEO" || taskName === "WATCH_VIDEO_ON_MOBILE" || taskName === "PLAY_ACTIVITY"
-                ? (QuestCTA?.START_QUEST ?? "START_QUEST")
-                : (QuestCTA?.ACCEPT_QUEST ?? "ACCEPT_QUEST");
+                ? (questCTA?.START_QUEST ?? "START_QUEST")
+                : (questCTA?.ACCEPT_QUEST ?? "ACCEPT_QUEST");
 
             const result = await enrollInQuestNative(quest.id, {
                 questContent: 11,
@@ -288,31 +314,43 @@ class QuestRunner {
             }
         }
 
-        const updated = QuestsStore.getQuest(quest.id) ?? quest;
+        const updated = getQuestStore()?.getQuest(quest.id) ?? quest;
         return Boolean(updated.userStatus?.enrolledAt);
     }
 
     public async scanAndProcess(options: QuestRunnerOptions): Promise<void> {
         if (this.aborted || this.scanning) return;
         const quests = getAllQuests();
-        if (quests.length === 0) return;
+        if (quests.length === 0) {
+            logger.info("scanAndProcess: 0 quests in QuestStore.");
+            return;
+        }
 
         this.scanning = true;
         try {
             this.notifyClaimableQuests(options);
 
-            if (options.autoAccept) {
-                const enrollable = quests.filter(quest => {
+            const skippedTasks: string[] = [];
+            const enrollable = options.autoAccept
+                ? quests.filter(quest => {
                     if (quest.userStatus?.enrolledAt || quest.userStatus?.completedAt) return false;
                     if (isQuestExpired(quest)) return false;
                     const task = getSupportedTask(quest);
-                    if (!task) return false;
+                    if (!task) {
+                        const rawTasks = Object.keys(getTaskConfig(quest)?.tasks ?? {});
+                        skippedTasks.push(`${quest.config.messages.questName}(${rawTasks.join(",")})`);
+                        return false;
+                    }
                     if (task === "STREAM_ON_DESKTOP" && !options.completeStreamQuests) return false;
                     const lastAttempt = this.attemptedEnrollAt.get(quest.id);
                     if (lastAttempt && Date.now() - lastAttempt < ENROLL_COOLDOWN_MS) return false;
                     return true;
-                });
+                })
+                : [];
 
+            logger.info(`scanAndProcess: total=${quests.length}, enrollable=${enrollable.length}${skippedTasks.length ? `, unsupported=[${skippedTasks.join("; ")}]` : ""}`);
+
+            if (options.autoAccept) {
                 for (const [index, quest] of enrollable.entries()) {
                     if (this.aborted) return;
                     if (index > 0) {
@@ -343,6 +381,7 @@ class QuestRunner {
                 return true;
             });
 
+            logger.info(`scanAndProcess: runnable=${runnable.length}`);
             if (runnable.length === 0) return;
 
             // Prioritize automatic non-stream quests before STREAM_ON_DESKTOP
@@ -410,7 +449,7 @@ class QuestRunner {
         }
 
         if (completed && !this.aborted) {
-            const latestQuest = QuestsStore.getQuest(quest.id) ?? quest;
+            const latestQuest = getQuestStore()?.getQuest(quest.id) ?? quest;
             this.notifyQuestReadyToClaim(latestQuest, options);
             await fetchCurrentQuests();
             if (!this.aborted) {

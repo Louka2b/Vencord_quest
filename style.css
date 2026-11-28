@@ -1,5 +1,9 @@
 .vc-autoquest-mount {
     width: 100%;
+    display: flex;
+    justify-content: center;
+    box-sizing: border-box;
+    margin: 4px 0 8px 0;
 }
 
 .vc-autoquest-server-item {
@@ -8,7 +12,6 @@
     align-items: center;
     justify-content: center;
     width: 100%;
-    margin-bottom: 8px;
 }
 
 .vc-autoquest-pill-wrap {
@@ -48,16 +51,17 @@
 
 .vc-autoquest-btn-wrap {
     position: relative;
-    width: 48px;
-    height: 48px;
+    width: var(--vc-aq-size, 40px);
+    height: var(--vc-aq-size, 40px);
+    transform: translateX(var(--vc-aq-offset-x, 0px));
 }
 
 .vc-autoquest-btn {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 48px;
-    height: 48px;
+    width: var(--vc-aq-size, 40px);
+    height: var(--vc-aq-size, 40px);
     padding: 0;
     border: none;
     border-radius: 50%;
@@ -69,7 +73,7 @@
 
 .vc-autoquest-btn:hover,
 .vc-autoquest-server-item.is-selected .vc-autoquest-btn {
-    border-radius: 16px;
+    border-radius: 12px;
     background-color: var(--brand-500, #5865f2);
     color: #ffffff;
 }
@@ -90,7 +94,7 @@
     text-align: center;
     box-sizing: border-box;
     pointer-events: none;
-    box-shadow: 0 0 0 4px var(--bg-base-tertiary, var(--background-tertiary, #1e1f22));
+    box-shadow: 0 0 0 3px var(--bg-base-tertiary, var(--background-tertiary, #1e1f22));
     font-family: var(--font-display, inherit);
 }
 
@@ -107,12 +111,12 @@
     position: absolute;
     right: -1px;
     bottom: -1px;
-    width: 12px;
-    height: 12px;
+    width: 10px;
+    height: 10px;
     border-radius: 50%;
     background-color: var(--status-positive, #23a55a);
     pointer-events: none;
-    box-shadow: 0 0 0 4px var(--bg-base-tertiary, var(--background-tertiary, #1e1f22));
+    box-shadow: 0 0 0 3px var(--bg-base-tertiary, var(--background-tertiary, #1e1f22));
     animation: vc-autoquest-pulse 1.8s ease-in-out infinite;
 }
 
@@ -160,9 +164,14 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    margin-right: 8px;
+    margin-left: auto;
+    margin-right: 10px;
     z-index: 2;
     flex-shrink: 0;
+}
+
+.vc-autoquest-home-mount + * {
+    margin-left: 0 !important;
 }
 
 .vc-autoquest-force-btn {

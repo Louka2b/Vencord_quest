@@ -20,9 +20,9 @@ import type { Root } from "react-dom/client";
 import {
     getAvailableRunnableQuests,
     getClaimableQuests,
+    getQuestStore,
     QUEST_PAGE,
     questRunner,
-    QuestsStore,
 } from "./questRunner";
 import type { QuestProgressState } from "./types";
 
@@ -52,7 +52,7 @@ function formatProgressPercent(state: QuestProgressState): number {
 
 function QuestIcon() {
     return (
-        <svg viewBox="0 0 24 24" width={24} height={24} fill="none" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width={20} height={20} fill="none" aria-hidden="true">
             <path
                 fill="currentColor"
                 d="M7.5 21.7a8.95 8.95 0 0 1 9 0 1 1 0 0 0 1-1.73c-.6-.35-1.24-.64-1.9-.87.54-.3 1.05-.65 1.52-1.07a3.98 3.98 0 0 0 5.49-1.8.77.77 0 0 0-.24-.95 3.98 3.98 0 0 0-2.02-.76A4 4 0 0 0 23 10.47a.76.76 0 0 0-.71-.71 4.06 4.06 0 0 0-1.6.22 3.99 3.99 0 0 0 .54-5.35.77.77 0 0 0-.95-.24c-.75.36-1.37.95-1.77 1.67V6a4 4 0 0 0-4.9-3.9.77.77 0 0 0-.6.72 4 4 0 0 0 3.7 4.17c.89 1.3 1.3 2.95 1.3 4.51 0 3.66-2.75 6.5-6 6.5s-6-2.84-6-6.5c0-1.56.41-3.21 1.3-4.51A4 4 0 0 0 11 2.82a.77.77 0 0 0-.6-.72 4.01 4.01 0 0 0-4.9 3.96A4.02 4.02 0 0 0 3.73 4.4a.77.77 0 0 0-.95.24 3.98 3.98 0 0 0 .55 5.35 4 4 0 0 0-1.6-.22.76.76 0 0 0-.72.71l-.01.28a4 4 0 0 0 2.65 3.77c-.75.06-1.45.33-2.02.76-.3.22-.4.62-.24.95a4 4 0 0 0 5.49 1.8c.47.42.98.78 1.53 1.07-.67.23-1.3.52-1.91.87a1 1 0 1 0 1 1.73Z"
@@ -122,9 +122,31 @@ function findServerListAnchor(): Element | null {
     );
 }
 
+function syncServerMountAlignment(mount: HTMLDivElement) {
+    const homeEl = document.querySelector<HTMLElement>('[data-list-item-id="guildsnav___home"]');
+    if (!homeEl) return;
+
+    const homeRect = homeEl.getBoundingClientRect();
+    const mountRect = mount.getBoundingClientRect();
+    if (homeRect.width >= 32 && homeRect.width <= 56) {
+        mount.style.setProperty("--vc-aq-size", `${Math.round(homeRect.width)}px`);
+    }
+    if (homeRect.width > 0 && mountRect.width > 0) {
+        const homeCenter = homeRect.left + homeRect.width / 2;
+        const mountCenter = mountRect.left + mountRect.width / 2;
+        const dx = Math.round(homeCenter - mountCenter);
+        if (Math.abs(dx) <= 24) {
+            mount.style.setProperty("--vc-aq-offset-x", `${dx}px`);
+        }
+    }
+}
+
 function ensureServerListMount() {
     if (!serverComponent) return;
-    if (serverMountEl && serverMountEl.isConnected) return;
+    if (serverMountEl && serverMountEl.isConnected) {
+        syncServerMountAlignment(serverMountEl);
+        return;
+    }
 
     const anchor = findServerListAnchor();
     if (!anchor) return;
@@ -148,18 +170,74 @@ function ensureServerListMount() {
 
     serverMountEl = mount;
     serverRoot = root;
+    syncServerMountAlignment(mount);
+    requestAnimationFrame(() => {
+        if (mount.isConnected) syncServerMountAlignment(mount);
+    });
 }
 
-function findQuestHomeMountTarget(): Element | null {
+function findQuestHomeMountTarget(): { anchor: Element; position: InsertPosition } | null {
     if (!window.location.pathname.startsWith(QUEST_PAGE)) return null;
-    return (
+
+    // 1. Exact target: immediately to the left of the Orbs balance pill in the top bar
+    const balanceEl = Array.from(
+        document.querySelectorAll<HTMLElement>(
+            '[class*="balanceWidget"], [class*="BalanceWidget"], [class*="orbsBalance"], [class*="OrbsBalance"], [aria-label*="Orbs" i], [aria-label*="Balance" i]'
+        )
+    ).find(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 && rect.top >= 0 && rect.top < 140;
+    });
+
+    if (balanceEl) {
+        let target: Element = balanceEl;
+        while (
+            target.parentElement
+            && target.parentElement.childElementCount === 1
+            && target.parentElement.tagName !== "HEADER"
+            && target.parentElement.tagName !== "MAIN"
+        ) {
+            target = target.parentElement;
+        }
+        return { anchor: target, position: "beforebegin" };
+    }
+
+    // 2. Fallback: find the horizontal header bar containing the All Quests / Claimed Quests tabs
+    const visibleTab = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="tab"], [class*="tabBar"] > *')
+    ).find(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 && rect.top >= 24 && rect.top < 140;
+    });
+
+    if (visibleTab) {
+        let headerEl: HTMLElement | null = visibleTab.parentElement;
+        while (headerEl && headerEl.tagName !== "BODY") {
+            const rect = headerEl.getBoundingClientRect();
+            const style = window.getComputedStyle(headerEl);
+            if (
+                (style.display === "flex" || style.display === "inline-flex")
+                && rect.width > 400
+                && rect.height >= 36
+                && rect.height <= 96
+                && rect.top < 120
+            ) {
+                const lastChild = headerEl.lastElementChild;
+                if (lastChild && !lastChild.contains(visibleTab) && lastChild !== visibleTab) {
+                    return { anchor: lastChild, position: "beforebegin" };
+                }
+                return { anchor: headerEl, position: "beforeend" };
+            }
+            headerEl = headerEl.parentElement;
+        }
+    }
+
+    // 3. Final fallback
+    const fallback =
         document.querySelector('main [class*="toolbar"]')
-        ?? document.querySelector('[class*="questHome"] [class*="toolbar"]')
-        ?? document.querySelector('section[aria-label] [class*="toolbar"]')
         ?? document.querySelector('main header')
-        ?? document.querySelector('[class*="questHome"] header')
-        ?? document.querySelector('main')
-    );
+        ?? document.querySelector('[class*="headerBar"]');
+    return fallback ? { anchor: fallback, position: "beforeend" } : null;
 }
 
 function unmountQuestHome() {
@@ -188,7 +266,7 @@ function ensureQuestHomeMount() {
     const mount = document.createElement("div");
     mount.id = QUEST_HOME_MOUNT_ID;
     mount.className = "vc-autoquest-home-mount";
-    target.prepend(mount);
+    target.anchor.insertAdjacentElement(target.position, mount);
 
     const HomeComponent = questHomeComponent;
     const root = createRoot(mount);
@@ -258,8 +336,9 @@ export function QuestHomeActionButton({
     completeStreamQuests: boolean;
     onForceRun: () => Promise<void>;
 }) {
+    const questStore = getQuestStore();
     const availableCount = useStateFromStores(
-        [QuestsStore],
+        questStore ? [questStore] : [],
         () => getAvailableRunnableQuests(completeStreamQuests).length
     );
     const [activeState, setActiveState] = useState<QuestProgressState | null>(() => questRunner.getState());
@@ -315,7 +394,11 @@ export function QuestHomeActionButton({
 }
 
 export function ServerListQuestButton({ visibility }: { visibility: BadgeVisibility }) {
-    const claimableQuests = useStateFromStores([QuestsStore], () => getClaimableQuests());
+    const questStore = getQuestStore();
+    const claimableQuests = useStateFromStores(
+        questStore ? [questStore] : [],
+        () => getClaimableQuests()
+    );
     const [activeState, setActiveState] = useState<QuestProgressState | null>(() => questRunner.getState());
 
     useEffect(() => {
