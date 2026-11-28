@@ -36,6 +36,18 @@ export interface QuestUserStatus {
     progress?: Record<string, { value: number }>;
 }
 
+export interface QuestReward {
+    type?: number;
+    orbQuantity?: number;
+    orb_quantity?: number;
+    premiumOrbQuantity?: number | null;
+    premium_orb_quantity?: number | null;
+    messages?: {
+        name?: string;
+        nameWithArticle?: string;
+    };
+}
+
 export interface Quest {
     id: string;
     config: {
@@ -51,6 +63,10 @@ export interface Quest {
         };
         taskConfig?: QuestTaskConfig;
         taskConfigV2?: QuestTaskConfig;
+        rewardsConfig?: {
+            rewards?: QuestReward[];
+        };
+        rewards?: QuestReward[];
     };
     userStatus?: QuestUserStatus | null;
 }
@@ -71,6 +87,7 @@ export interface QuestProgressState {
 export interface QuestRunnerOptions {
     autoAccept: boolean;
     autoComplete: boolean;
+    orbsOnly: boolean;
     completeStreamQuests: boolean;
     desktopNotification: boolean;
     playNotificationSound: boolean;

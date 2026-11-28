@@ -31,6 +31,11 @@ const settings = definePluginSettings({
         description: "Automatically complete accepted quests",
         default: true,
     },
+    orbsOnly: {
+        type: OptionType.BOOLEAN,
+        description: "Only accept and complete quests that reward Discord Orbs",
+        default: false,
+    },
     completeStreamQuests: {
         type: OptionType.BOOLEAN,
         description: "Include STREAM_ON_DESKTOP quests (requires streaming any window in a voice channel with 1+ person)",
@@ -75,6 +80,7 @@ function getRunnerOptions() {
     return {
         autoAccept: settings.store.autoAccept,
         autoComplete: settings.store.autoComplete,
+        orbsOnly: settings.store.orbsOnly,
         completeStreamQuests: settings.store.completeStreamQuests,
         desktopNotification: settings.store.desktopNotification,
         playNotificationSound: settings.store.playNotificationSound,
@@ -107,10 +113,11 @@ function QuestServerListWrapper() {
 }
 
 function QuestHomeActionWrapper() {
-    const { completeStreamQuests } = settings.use(["completeStreamQuests"]);
+    const { completeStreamQuests, orbsOnly } = settings.use(["completeStreamQuests", "orbsOnly"]);
     return (
         <QuestHomeActionButton
             completeStreamQuests={completeStreamQuests}
+            orbsOnly={orbsOnly}
             onForceRun={() => questRunner.forceRunAvailableQuests(getRunnerOptions())}
         />
     );

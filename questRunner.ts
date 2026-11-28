@@ -159,11 +159,23 @@ export function getClaimableQuests(): Quest[] {
     return getAllQuests().filter(isQuestClaimable);
 }
 
-export function getAvailableRunnableQuests(completeStreamQuests: boolean): Quest[] {
+export function hasOrbsReward(quest: Quest): boolean {
+    const rewards = quest.config.rewardsConfig?.rewards ?? quest.config.rewards ?? [];
+    return rewards.some(reward =>
+        reward?.type === 4
+        || (reward?.orbQuantity ?? 0) > 0
+        || (reward?.orb_quantity ?? 0) > 0
+        || (reward?.premiumOrbQuantity ?? 0) > 0
+        || (reward?.premium_orb_quantity ?? 0) > 0
+    );
+}
+
+export function getAvailableRunnableQuests(completeStreamQuests: boolean, orbsOnly = false): Quest[] {
     const isApp = typeof (window as unknown as { DiscordNative?: unknown }).DiscordNative !== "undefined";
     return getAllQuests().filter(quest => {
         if (quest.userStatus?.completedAt) return false;
         if (isQuestExpired(quest)) return false;
+        if (orbsOnly && !hasOrbsReward(quest)) return false;
         const task = getSupportedTask(quest);
         if (!task) return false;
         if (task === "STREAM_ON_DESKTOP" && !completeStreamQuests) return false;
@@ -335,6 +347,7 @@ class QuestRunner {
                 ? quests.filter(quest => {
                     if (quest.userStatus?.enrolledAt || quest.userStatus?.completedAt) return false;
                     if (isQuestExpired(quest)) return false;
+                    if (options.orbsOnly && !hasOrbsReward(quest)) return false;
                     const task = getSupportedTask(quest);
                     if (!task) {
                         const rawTasks = Object.keys(getTaskConfig(quest)?.tasks ?? {});
@@ -374,6 +387,7 @@ class QuestRunner {
             const runnable = refreshed.filter(quest => {
                 if (!quest.userStatus?.enrolledAt || quest.userStatus?.completedAt) return false;
                 if (isQuestExpired(quest)) return false;
+                if (options.orbsOnly && !hasOrbsReward(quest)) return false;
                 const task = getSupportedTask(quest);
                 if (!task) return false;
                 if (task === "STREAM_ON_DESKTOP" && !options.completeStreamQuests) return false;
@@ -802,10 +816,12 @@ class QuestRunner {
         await fetchCurrentQuests();
         if (this.aborted) return;
 
-        const available = getAvailableRunnableQuests(options.completeStreamQuests);
+        const available = getAvailableRunnableQuests(options.completeStreamQuests, options.orbsOnly);
         if (available.length === 0) {
             showToast({
-                text: "AutoQuest: no available quests to run right now.",
+                text: options.orbsOnly
+                    ? "AutoQuest: no available Orbs quests to run right now."
+                    : "AutoQuest: no available quests to run right now.",
                 variant: "default",
             });
             return;

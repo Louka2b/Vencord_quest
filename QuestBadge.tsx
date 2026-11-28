@@ -331,15 +331,17 @@ export function stopQuestUiObservers() {
 
 export function QuestHomeActionButton({
     completeStreamQuests,
+    orbsOnly,
     onForceRun,
 }: {
     completeStreamQuests: boolean;
+    orbsOnly: boolean;
     onForceRun: () => Promise<void>;
 }) {
     const questStore = getQuestStore();
     const availableCount = useStateFromStores(
         questStore ? [questStore] : [],
-        () => getAvailableRunnableQuests(completeStreamQuests).length
+        () => getAvailableRunnableQuests(completeStreamQuests, orbsOnly).length
     );
     const [activeState, setActiveState] = useState<QuestProgressState | null>(() => questRunner.getState());
     const [busy, setBusy] = useState(false);

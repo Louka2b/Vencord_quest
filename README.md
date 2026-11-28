@@ -29,6 +29,7 @@ In **Discord Settings → Vencord → Plugins → AutoQuest**:
 
 - `autoAccept`: Automatically accept newly available quests (default: `true`)
 - `autoComplete`: Automatically complete accepted quests (default: `true`)
+- `orbsOnly`: Only accept and complete quests that reward Discord Orbs (default: `false`)
 - `completeStreamQuests`: Include `STREAM_ON_DESKTOP` quests (default: `false`)
 - `pollIntervalMinutes`: Quest check interval in minutes (default: `30`)
 - `badgeVisibility`: Show Quests icon in the server list (`unclaimed` / `active` [default] / `always`)
