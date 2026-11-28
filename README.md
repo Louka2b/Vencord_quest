@@ -37,18 +37,16 @@ In **Discord Settings → Vencord → Plugins → AutoQuest**:
 
 ## Installation (Discord Desktop only, not Vesktop)
 
-### macOS & Linux (standard, Flatpak, Snap)
+The install scripts automatically detect an existing Vencord clone (or clone `Vendicated/Vencord` into `~/Vencord` if missing), install dependencies, build, and deploy to Discord Desktop's standard config folder (including Fedora native/Flatpak, Ubuntu/Arch, macOS, and Windows).
+
+### macOS & Linux (Fedora, Ubuntu, Arch, Flatpak, Snap)
 
 ```bash
 chmod +x install.sh
 ./install.sh
 ```
 
-If your Vencord clone is not in `~/Vencord`:
-
-```bash
-VENCORD_DIR=/path/to/Vencord ./install.sh
-```
+Optionally override the Vencord path with `VENCORD_DIR=/path/to/Vencord ./install.sh`.
 
 ### Windows
 
@@ -58,9 +56,9 @@ In **PowerShell**:
 .\install.ps1
 ```
 
-(Or `.\install.ps1 -VencordDir C:\path\to\Vencord` if Vencord is not in `%USERPROFILE%\Vencord`; or `./install.sh` via Git Bash.)
+(Optionally pass `-VencordDir C:\path\to\Vencord`, or run `./install.sh` via Git Bash.)
 
 ---
 
-If Vencord is not injected into your Discord Desktop client yet, run `pnpm inject` inside your Vencord directory.
+If Vencord was not injected into your Discord Desktop client yet, the installer will offer to run `pnpm inject` automatically.
 Finally, **fully quit Discord** (`Cmd+Q` on macOS, system tray right-click → *Quit Discord* on Windows/Linux), relaunch Discord, and enable **AutoQuest** in **Settings → Vencord → Plugins**.
