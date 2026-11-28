@@ -87,7 +87,7 @@ export function syncSidebarQuestBadge() {
                 container.prepend(dot);
             }
             const pct = formatProgressPercent(activeState);
-            const dotTitle = `AutoQuest en cours : ${activeState.questName} (${pct}%)`;
+            const dotTitle = `AutoQuest running: ${activeState.questName} (${pct}%)`;
             if (dot.title !== dotTitle) {
                 dot.title = dotTitle;
             }
@@ -275,7 +275,7 @@ export function QuestHomeActionButton({
             <div className="vc-autoquest-running-bar">
                 <span className="vc-autoquest-sidebar-dot" />
                 <span className="vc-autoquest-running-label">
-                    AutoQuest : {activeState.questName} ({pct}%)
+                    AutoQuest: {activeState.questName} ({pct}%)
                 </span>
                 <button
                     type="button"
@@ -289,10 +289,10 @@ export function QuestHomeActionButton({
     }
 
     const label = busy
-        ? "Vérification..."
+        ? "Checking..."
         : availableCount > 0
-            ? `Forcer les quêtes (${availableCount})`
-            : "Forcer les quêtes";
+            ? `Force Quests (${availableCount})`
+            : "Force Quests";
 
     return (
         <button
@@ -335,13 +335,13 @@ export function ServerListQuestButton({ visibility }: { visibility: BadgeVisibil
 
     const tooltipParts: string[] = [];
     if (activeState) {
-        tooltipParts.push(`AutoQuest en cours : ${activeState.questName} (${formatProgressPercent(activeState)}%)`);
+        tooltipParts.push(`AutoQuest running: ${activeState.questName} (${formatProgressPercent(activeState)}%)`);
     }
     if (claimableCount > 0) {
         const names = claimableQuests.map(q => q.config.messages.questName).join(", ");
-        tooltipParts.push(`${claimableCount} quête${claimableCount > 1 ? "s" : ""} à récupérer : ${names}`);
+        tooltipParts.push(`${claimableCount} quest${claimableCount > 1 ? "s" : ""} ready to claim: ${names}`);
     }
-    const tooltipText = tooltipParts.length > 0 ? tooltipParts.join(" — ") : "Quêtes Discord";
+    const tooltipText = tooltipParts.length > 0 ? tooltipParts.join(" — ") : "Discord Quests";
 
     const itemClasses = [
         "vc-autoquest-server-item",

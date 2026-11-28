@@ -1,41 +1,41 @@
-# AutoQuest — Plugin Vencord
+# AutoQuest — Vencord Plugin
 
-Plugin Vencord **100% autonome** (aucun autre plugin requis) inspiré du script [`aamiaa/204cd9d42013ded9faf646fae7f89fbb`](https://gist.github.com/aamiaa/204cd9d42013ded9faf646fae7f89fbb) qui automatise l'acceptation et la complétion des quêtes Discord sur **macOS, Linux et Windows** (client officiel Discord Desktop), puis affiche une notification et un badge style message privé (MP) dès qu'une quête est prête à être récupérée.
+A **100% standalone** Vencord plugin (zero dependencies on other plugins) based on [`aamiaa/204cd9d42013ded9faf646fae7f89fbb`](https://gist.github.com/aamiaa/204cd9d42013ded9faf646fae7f89fbb) that automatically accepts and completes Discord quests on **macOS, Linux, and Windows** (official Discord Desktop client), and shows a DM-style notification badge when a reward is ready to claim.
 
 > [!CAUTION]
-> **Avertissement important (Conditions d'Utilisation Discord) :**
-> Comme indiqué dans le gist d'origine, Discord détecte et suspend l'accès aux quêtes des comptes pris en train d'automatiser la complétion de quêtes (notamment depuis août 2026). L'acceptation automatique peut également déclencher un captcha sur certains comptes. **Utilisez ce plugin à vos propres risques.**
+> **Important Warning (Discord Terms of Service):**
+> As noted in the original gist, Discord detects and suspends quest access for accounts caught automating quest completion (especially since August 2026). Auto-enrolling may also trigger a captcha on some accounts. **Use this plugin at your own risk.**
 
-## Fonctionnalités
+## Features
 
-- **Acceptation automatique** des nouvelles quêtes disponibles (détectées à la connexion, lors des rafraîchissements et via un polling configurable).
-- **Complétion automatique multi-plateforme (macOS, Linux, Windows)** des tâches supportées par le script d'origine :
+- **Auto-accept** newly available quests (detected on login, quest refreshes, and configurable polling).
+- **Cross-platform auto-completion (macOS, Linux, Windows)** for supported task types:
   - `WATCH_VIDEO` & `WATCH_VIDEO_ON_MOBILE`
-  - `PLAY_ON_DESKTOP` (client desktop Discord requis ; sélectionne automatiquement l'exécutable `darwin`, `linux` ou `win32`)
-  - `STREAM_ON_DESKTOP` (optionnel, désactivé par défaut — nécessite d'être en vocal avec au moins 1 autre personne et de streamer une fenêtre)
+  - `PLAY_ON_DESKTOP` (requires Discord Desktop; automatically matches `darwin`, `linux`, or `win32` executable paths)
+  - `STREAM_ON_DESKTOP` (optional, disabled by default — requires streaming any window in a voice channel with 1+ other person)
   - `PLAY_ACTIVITY`
-- **Indicateur de progression en direct (point vert)** :
-  - Un **petit point vert animé** apparaît à côté de l'entrée **Quêtes** dans la barre latérale des MP et sur l'icône **Quêtes** de la barre des serveurs dès qu'AutoQuest est en train de compléter une quête.
-- **Bouton « Forcer les quêtes » en haut du menu Quêtes** :
-  - Affiche un bouton directement en haut de la page **Quêtes** (`/quest-home`) pour lancer immédiatement toutes les quêtes disponibles (ou suivre la progression en direct avec un bouton **Stop**).
-- **Notification style MP** dès qu'une quête est terminée et prête à être réclamée :
-  - Icône **Quêtes** dans la barre des serveurs avec pastille blanche latérale et badge rouge numérique (`1`, `2`, ...) comme un MP non lu (clic = ouverture directe de `/quest-home`).
-  - Badge rouge numérique sur l'entrée **Quêtes** dans la barre latérale des MP.
-  - Notification Vencord cliquable + son de notification MP (désactivables dans les paramètres).
+- **Live active indicator (green dot)**:
+  - A **pulsing green dot** appears next to the **Quests** entry in the DM sidebar and on the server-list **Quests** button whenever AutoQuest is actively completing a quest.
+- **Force Quests button at the top of the Quests page (`/quest-home`)**:
+  - Displays a **Force Quests** button directly at the top of `/quest-home` to immediately enroll and run all currently available quests (or shows live progress with a **Stop** button while running).
+- **DM-style reward notification**:
+  - **Quests** icon in the server list with a white unread pill and red numeric badge (`1`, `2`, ...) as soon as rewards are ready to claim (clicking opens `/quest-home`).
+  - Red numeric badge on the **Quests** link in the DM sidebar.
+  - Clickable Vencord notification + DM sound when a quest finishes (toggleable in settings).
 
-## Paramètres du plugin
+## Settings
 
-Dans **Paramètres Discord → Vencord → Plugins → AutoQuest** :
+In **Discord Settings → Vencord → Plugins → AutoQuest**:
 
-- `autoAccept` : Accepter automatiquement les nouvelles quêtes disponibles (défaut : activé)
-- `autoComplete` : Lancer automatiquement la complétion des quêtes acceptées (défaut : activé)
-- `completeStreamQuests` : Inclure les quêtes `STREAM_ON_DESKTOP` (défaut : désactivé)
-- `pollIntervalMinutes` : Intervalle de vérification en minutes (défaut : `30`)
-- `badgeVisibility` : Affichage de l'icône dans la barre des serveurs (`unclaimed` / `active` [défaut] / `always`)
-- `desktopNotification` : Notification Vencord lorsqu'une quête est prête à être récupérée
-- `playNotificationSound` : Son de MP lorsqu'une quête est prête à être récupérée
+- `autoAccept`: Automatically accept newly available quests (default: `true`)
+- `autoComplete`: Automatically complete accepted quests (default: `true`)
+- `completeStreamQuests`: Include `STREAM_ON_DESKTOP` quests (default: `false`)
+- `pollIntervalMinutes`: Quest check interval in minutes (default: `30`)
+- `badgeVisibility`: Show Quests icon in the server list (`unclaimed` / `active` [default] / `always`)
+- `desktopNotification`: Show a Vencord notification when a quest is ready to claim (default: `true`)
+- `playNotificationSound`: Play a DM notification sound when a quest is ready to claim (default: `true`)
 
-## Installation (Discord Desktop uniquement, pas Vesktop)
+## Installation (Discord Desktop only, not Vesktop)
 
 ### macOS & Linux (standard, Flatpak, Snap)
 
@@ -44,23 +44,23 @@ chmod +x install.sh
 ./install.sh
 ```
 
-Si votre clone Vencord est dans un autre dossier que `~/Vencord` :
+If your Vencord clone is not in `~/Vencord`:
 
 ```bash
-VENCORD_DIR=/chemin/vers/Vencord ./install.sh
+VENCORD_DIR=/path/to/Vencord ./install.sh
 ```
 
 ### Windows
 
-Dans **PowerShell** :
+In **PowerShell**:
 
 ```powershell
 .\install.ps1
 ```
 
-(Ou `.\install.ps1 -VencordDir C:\chemin\vers\Vencord` si Vencord n'est pas dans `%USERPROFILE%\Vencord` ; ou `./install.sh` depuis Git Bash.)
+(Or `.\install.ps1 -VencordDir C:\path\to\Vencord` if Vencord is not in `%USERPROFILE%\Vencord`; or `./install.sh` via Git Bash.)
 
 ---
 
-Si Vencord n'était pas encore injecté dans votre client Discord Desktop, exécutez `pnpm inject` dans votre dossier Vencord.
-Enfin, **quittez complètement Discord** (`Cmd+Q` sur macOS, clic droit sur l'icône de la barre des tâches → *Quitter Discord* sur Windows/Linux), relancez Discord et activez **AutoQuest** dans **Paramètres → Vencord → Plugins**.
+If Vencord is not injected into your Discord Desktop client yet, run `pnpm inject` inside your Vencord directory.
+Finally, **fully quit Discord** (`Cmd+Q` on macOS, system tray right-click → *Quit Discord* on Windows/Linux), relaunch Discord, and enable **AutoQuest** in **Settings → Vencord → Plugins**.

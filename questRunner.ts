@@ -241,8 +241,8 @@ class QuestRunner {
         }
         if (options.desktopNotification) {
             showNotification({
-                title: "Quête terminée !",
-                body: `« ${questName} » est prête à être récupérée.`,
+                title: "Quest Completed!",
+                body: `"${questName}" is ready to claim.`,
                 dismissOnClick: true,
                 onClick: () => NavigationRouter.transitionTo(QUEST_PAGE),
             });
@@ -630,7 +630,7 @@ class QuestRunner {
         const minutesLeft = Math.ceil((secondsNeeded - initialSecondsDone) / 60);
         logger.info(`Spoofed stream for "${questName}". Stream any window in VC with 1+ person for ~${minutesLeft} min.`);
         showToast({
-            text: `AutoQuest : streamez n'importe quelle fenêtre en vocal (~${minutesLeft} min) pour « ${questName} »`,
+            text: `AutoQuest: stream any window in a voice channel (~${minutesLeft} min) for "${questName}"`,
             variant: "default",
         });
 
@@ -735,7 +735,7 @@ class QuestRunner {
         this.stop();
         this.aborted = false;
         showToast({
-            text: "AutoQuest : quête en cours arrêtée.",
+            text: "AutoQuest: stopped active quest.",
             variant: "default",
         });
     }
@@ -746,7 +746,7 @@ class QuestRunner {
                 ? Math.min(100, Math.floor((this.activeState.secondsDone / this.activeState.secondsNeeded) * 100))
                 : 0;
             showToast({
-                text: `AutoQuest : « ${this.activeState.questName} » est déjà en cours (${pct}%).`,
+                text: `AutoQuest: "${this.activeState.questName}" is already running (${pct}%).`,
                 variant: "default",
             });
             return;
@@ -756,7 +756,7 @@ class QuestRunner {
         this.attemptedEnrollAt.clear();
 
         showToast({
-            text: "AutoQuest : recherche des quêtes disponibles...",
+            text: "AutoQuest: checking for available quests...",
             variant: "default",
         });
 
@@ -766,14 +766,14 @@ class QuestRunner {
         const available = getAvailableRunnableQuests(options.completeStreamQuests);
         if (available.length === 0) {
             showToast({
-                text: "AutoQuest : aucune quête disponible à faire pour le moment.",
+                text: "AutoQuest: no available quests to run right now.",
                 variant: "default",
             });
             return;
         }
 
         showToast({
-            text: `AutoQuest : lancement de ${available.length} quête${available.length > 1 ? "s" : ""} disponible${available.length > 1 ? "s" : ""}...`,
+            text: `AutoQuest: starting ${available.length} available quest${available.length > 1 ? "s" : ""}...`,
             variant: "success",
         });
 

@@ -6,8 +6,8 @@ VENCORD_DIR="${VENCORD_DIR:-$HOME/Vencord}"
 TARGET_DIR="$VENCORD_DIR/src/userplugins/autoQuest"
 
 if [ ! -d "$VENCORD_DIR/src" ]; then
-    echo "Erreur : dossier Vencord introuvable dans '$VENCORD_DIR'." >&2
-    echo "Définissez VENCORD_DIR=/chemin/vers/Vencord avant de relancer le script." >&2
+    echo "Error: Vencord directory not found at '$VENCORD_DIR'." >&2
+    echo "Set VENCORD_DIR=/path/to/Vencord before running this script." >&2
     exit 1
 fi
 
@@ -19,7 +19,7 @@ cp "$SCRIPT_DIR/index.tsx" \
    "$SCRIPT_DIR/style.css" \
    "$TARGET_DIR/"
 
-echo "Fichiers copiés dans $TARGET_DIR"
+echo "Plugin files copied to $TARGET_DIR"
 
 cd "$VENCORD_DIR"
 pnpm build
@@ -61,14 +61,14 @@ for DIST_DIR in "${CANDIDATE_DISTS[@]}"; do
            "$VENCORD_DIR/dist/renderer.css" \
            "$VENCORD_DIR/dist/renderer.css.map" \
            "$DIST_DIR/"
-        echo "Bundle Discord Desktop mis à jour dans $DIST_DIR"
+        echo "Updated Discord Desktop bundle in $DIST_DIR"
         DEPLOYED=1
     fi
 done
 
 if [ "$DEPLOYED" -eq 0 ]; then
-    echo "Aucun dossier Vencord injecté trouvé pour Discord Desktop."
-    echo "Si Vencord n'est pas encore injecté dans votre client Discord, lancez : (cd \"$VENCORD_DIR\" && pnpm inject)"
+    echo "No existing Vencord-injected Discord Desktop dist folder found."
+    echo "If Vencord is not injected into Discord Desktop yet, run: (cd \"$VENCORD_DIR\" && pnpm inject)"
 fi
 
-echo "Build Vencord terminé. Quittez complètement Discord et relancez-le, puis activez le plugin AutoQuest."
+echo "Vencord build complete. Fully quit Discord and relaunch it, then enable AutoQuest in Vencord settings."

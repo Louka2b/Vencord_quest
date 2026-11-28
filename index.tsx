@@ -23,22 +23,22 @@ import { fetchCurrentQuests, questRunner } from "./questRunner";
 const settings = definePluginSettings({
     autoAccept: {
         type: OptionType.BOOLEAN,
-        description: "Accepter automatiquement les nouvelles quêtes disponibles",
+        description: "Automatically accept newly available quests",
         default: true,
     },
     autoComplete: {
         type: OptionType.BOOLEAN,
-        description: "Lancer automatiquement le script pour compléter les quêtes acceptées",
+        description: "Automatically complete accepted quests",
         default: true,
     },
     completeStreamQuests: {
         type: OptionType.BOOLEAN,
-        description: "Inclure les quêtes STREAM_ON_DESKTOP (nécessite d'être en vocal et de streamer une fenêtre)",
+        description: "Include STREAM_ON_DESKTOP quests (requires streaming any window in a voice channel with 1+ person)",
         default: false,
     },
     pollIntervalMinutes: {
         type: OptionType.SLIDER,
-        description: "Intervalle de vérification des nouvelles quêtes (en minutes)",
+        description: "Quest check interval (minutes)",
         markers: [5, 15, 30, 60],
         default: 30,
         stickToMarkers: false,
@@ -48,21 +48,21 @@ const settings = definePluginSettings({
     },
     badgeVisibility: {
         type: OptionType.SELECT,
-        description: "Affichage de l'icône Quêtes dans la barre des serveurs",
+        description: "Show Quests icon in the server list",
         options: [
-            { label: "Uniquement si une quête est à récupérer", value: "unclaimed" },
-            { label: "Pendant la progression et si à récupérer", value: "active", default: true },
-            { label: "Toujours visible", value: "always" },
+            { label: "Only when a reward is ready to claim", value: "unclaimed" },
+            { label: "While running and when ready to claim", value: "active", default: true },
+            { label: "Always visible", value: "always" },
         ],
     },
     desktopNotification: {
         type: OptionType.BOOLEAN,
-        description: "Afficher une notification Vencord lorsqu'une quête est prête à être récupérée",
+        description: "Show a Vencord notification when a quest is ready to claim",
         default: true,
     },
     playNotificationSound: {
         type: OptionType.BOOLEAN,
-        description: "Jouer le son de message privé lorsqu'une quête est prête à être récupérée",
+        description: "Play a DM notification sound when a quest is ready to claim",
         default: true,
     },
 });
@@ -118,7 +118,7 @@ function QuestHomeActionWrapper() {
 
 export default definePlugin({
     name: "AutoQuest",
-    description: "Accepte et complète automatiquement les quêtes Discord et affiche un badge style MP dès qu'une récompense est prête à être récupérée.",
+    description: "Automatically accepts and completes available Discord quests, showing a DM-style notification badge when rewards are ready to claim.",
     authors: [{ name: "Louka2b", id: 1405537729986560133n }],
     settings,
 

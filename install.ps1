@@ -8,7 +8,7 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $TargetDir = Join-Path $VencordDir "src\userplugins\autoQuest"
 
 if (-not (Test-Path (Join-Path $VencordDir "src"))) {
-    Write-Error "Erreur : dossier Vencord introuvable dans '$VencordDir'. Passez -VencordDir C:\chemin\vers\Vencord ou définissez `$env:VENCORD_DIR."
+    Write-Error "Error: Vencord directory not found at '$VencordDir'. Pass -VencordDir C:\path\to\Vencord or set `$env:VENCORD_DIR."
     exit 1
 }
 
@@ -17,13 +17,13 @@ $PluginFiles = @("index.tsx", "types.ts", "questRunner.ts", "QuestBadge.tsx", "s
 foreach ($File in $PluginFiles) {
     Copy-Item -Force (Join-Path $ScriptDir $File) (Join-Path $TargetDir $File)
 }
-Write-Host "Fichiers copiés dans $TargetDir"
+Write-Host "Plugin files copied to $TargetDir"
 
 Push-Location $VencordDir
 try {
     pnpm build
     if ($LASTEXITCODE -ne 0) {
-        throw "pnpm build a échoué (code $LASTEXITCODE)."
+        throw "pnpm build failed (exit code $LASTEXITCODE)."
     }
 } finally {
     Pop-Location
@@ -46,10 +46,10 @@ if ($DiscordVencordDist -and (Test-Path $DiscordVencordDist)) {
     foreach ($File in $BundleFiles) {
         Copy-Item -Force (Join-Path $VencordDir "dist\$File") (Join-Path $DiscordVencordDist $File)
     }
-    Write-Host "Bundle Discord Desktop mis à jour dans $DiscordVencordDist"
+    Write-Host "Updated Discord Desktop bundle in $DiscordVencordDist"
 } else {
-    Write-Host "Aucun dossier Vencord injecté trouvé dans '$DiscordVencordDist'."
-    Write-Host "Si Vencord n'est pas encore injecté dans Discord, exécutez 'pnpm inject' dans '$VencordDir'."
+    Write-Host "No existing Vencord-injected Discord Desktop dist folder found at '$DiscordVencordDist'."
+    Write-Host "If Vencord is not injected into Discord Desktop yet, run 'pnpm inject' inside '$VencordDir'."
 }
 
-Write-Host "Build terminé. Quittez complètement Discord (icône barre des tâches -> Quitter Discord) puis relancez-le et activez AutoQuest."
+Write-Host "Build complete. Fully quit Discord (system tray -> Quit Discord), relaunch it, and enable AutoQuest."
