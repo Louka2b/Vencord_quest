@@ -74,6 +74,7 @@ SCRIPT_REAL="$(cd "$SCRIPT_DIR" && pwd -P)"
 
 if [ "$SCRIPT_REAL" != "$TARGET_REAL" ]; then
     cp "$SCRIPT_DIR/index.tsx" \
+       "$SCRIPT_DIR/native.ts" \
        "$SCRIPT_DIR/types.ts" \
        "$SCRIPT_DIR/questRunner.ts" \
        "$SCRIPT_DIR/QuestBadge.tsx" \

@@ -11,6 +11,7 @@ import {
     React,
     Tooltip,
     useEffect,
+    useRef,
     useState,
     useStateFromStores,
 } from "@webpack/common";
@@ -115,34 +116,56 @@ export function syncSidebarQuestBadge() {
 function findServerListAnchor(): Element | null {
     const homeEl = document.querySelector('[data-list-item-id="guildsnav___home"]');
     if (!homeEl) return null;
-    return (
+    let anchor: Element | null =
         homeEl.closest('[class*="tutorialContainer"]')
         ?? homeEl.closest('[class*="listItem"]')
-        ?? homeEl.parentElement
-    );
+        ?? homeEl.parentElement;
+
+    while (
+        anchor?.nextElementSibling
+        && (anchor.nextElementSibling.matches(".vc-ranb-button")
+            || Boolean(anchor.nextElementSibling.querySelector(".vc-ranb-button")))
+    ) {
+        anchor = anchor.nextElementSibling;
+    }
+
+    return anchor;
 }
 
-function syncServerMountAlignment(mount: HTMLDivElement) {
+function syncServerMountAlignment(target: HTMLElement) {
     const homeEl = document.querySelector<HTMLElement>('[data-list-item-id="guildsnav___home"]');
     if (!homeEl) return;
 
     const homeRect = homeEl.getBoundingClientRect();
-    const mountRect = mount.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
     if (homeRect.width >= 32 && homeRect.width <= 56) {
-        mount.style.setProperty("--vc-aq-size", `${Math.round(homeRect.width)}px`);
+        target.style.setProperty("--vc-aq-size", `${Math.round(homeRect.width)}px`);
     }
-    if (homeRect.width > 0 && mountRect.width > 0) {
+    if (homeRect.width > 0 && targetRect.width > 0) {
         const homeCenter = homeRect.left + homeRect.width / 2;
-        const mountCenter = mountRect.left + mountRect.width / 2;
-        const dx = Math.round(homeCenter - mountCenter);
+        const targetCenter = targetRect.left + targetRect.width / 2;
+        const dx = Math.round(homeCenter - targetCenter);
         if (Math.abs(dx) <= 24) {
-            mount.style.setProperty("--vc-aq-offset-x", `${dx}px`);
+            target.style.setProperty("--vc-aq-offset-x", `${dx}px`);
         }
     }
 }
 
+function unmountServerListMount() {
+    serverRoot?.unmount();
+    serverRoot = null;
+    serverMountEl?.remove();
+    serverMountEl = null;
+    document.getElementById(SERVER_MOUNT_ID)?.remove();
+}
+
 function ensureServerListMount() {
-    if (!serverComponent) return;
+    if (!serverComponent) {
+        if (serverMountEl || serverRoot) {
+            unmountServerListMount();
+        }
+        return;
+    }
     if (serverMountEl && serverMountEl.isConnected) {
         syncServerMountAlignment(serverMountEl);
         return;
@@ -151,9 +174,7 @@ function ensureServerListMount() {
     const anchor = findServerListAnchor();
     if (!anchor) return;
 
-    serverRoot?.unmount();
-    serverRoot = null;
-    document.getElementById(SERVER_MOUNT_ID)?.remove();
+    unmountServerListMount();
 
     const mount = document.createElement("div");
     mount.id = SERVER_MOUNT_ID;
@@ -281,7 +302,7 @@ function ensureQuestHomeMount() {
 }
 
 export function startQuestUiObservers(
-    ServerButtonComponent: ComponentType,
+    ServerButtonComponent: ComponentType | null,
     QuestHomeComponent?: ComponentType
 ) {
     serverComponent = ServerButtonComponent;
@@ -316,12 +337,8 @@ export function stopQuestUiObservers() {
     sidebarObserver?.disconnect();
     sidebarObserver = null;
 
-    serverRoot?.unmount();
-    serverRoot = null;
-    serverMountEl?.remove();
-    serverMountEl = null;
+    unmountServerListMount();
     serverComponent = null;
-    document.getElementById(SERVER_MOUNT_ID)?.remove();
 
     unmountQuestHome();
     questHomeComponent = null;
@@ -402,6 +419,7 @@ export function ServerListQuestButton({ visibility }: { visibility: BadgeVisibil
         () => getClaimableQuests()
     );
     const [activeState, setActiveState] = useState<QuestProgressState | null>(() => questRunner.getState());
+    const itemRef = useRef<HTMLDivElement | null>(null);
 
     useEffect(() => {
         return questRunner.subscribe(setActiveState);
@@ -412,9 +430,22 @@ export function ServerListQuestButton({ visibility }: { visibility: BadgeVisibil
     }, [claimableQuests.length, activeState?.questId, activeState?.secondsDone]);
 
     const claimableCount = claimableQuests.length;
+    const isVisible = !(
+        (visibility === "unclaimed" && claimableCount === 0)
+        || (visibility === "active" && claimableCount === 0 && !activeState)
+    );
 
-    if (visibility === "unclaimed" && claimableCount === 0) return null;
-    if (visibility === "active" && claimableCount === 0 && !activeState) return null;
+    useEffect(() => {
+        if (!isVisible || !itemRef.current) return;
+        const el = itemRef.current;
+        syncServerMountAlignment(el);
+        const raf = requestAnimationFrame(() => {
+            if (el.isConnected) syncServerMountAlignment(el);
+        });
+        return () => cancelAnimationFrame(raf);
+    }, [isVisible, claimableCount, activeState?.questId]);
+
+    if (!isVisible) return null;
 
     const isSelected = window.location.pathname === QUEST_PAGE;
 
@@ -435,7 +466,7 @@ export function ServerListQuestButton({ visibility }: { visibility: BadgeVisibil
     ].filter(Boolean).join(" ");
 
     return (
-        <div className={itemClasses}>
+        <div ref={itemRef} className={itemClasses}>
             <div className="vc-autoquest-pill-wrap">
                 <span className="vc-autoquest-pill" />
             </div>

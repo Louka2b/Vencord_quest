@@ -8,10 +8,12 @@ import type { FluxStore } from "@vencord/discord-types";
 
 export const SUPPORTED_TASKS = [
     "WATCH_VIDEO",
+    "WATCH_VIDEO_ON_MOBILE",
+    "ACHIEVEMENT_IN_ACTIVITY",
     "PLAY_ON_DESKTOP",
+    "PLAY_ON_DESKTOP_V2",
     "STREAM_ON_DESKTOP",
     "PLAY_ACTIVITY",
-    "WATCH_VIDEO_ON_MOBILE",
 ] as const;
 
 export type SupportedTaskName = (typeof SUPPORTED_TASKS)[number];
@@ -89,6 +91,7 @@ export interface QuestRunnerOptions {
     autoComplete: boolean;
     orbsOnly: boolean;
     completeStreamQuests: boolean;
+    activityStepDelaySeconds: number;
     desktopNotification: boolean;
     playNotificationSound: boolean;
 }

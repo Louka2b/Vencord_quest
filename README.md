@@ -11,7 +11,8 @@ A **100% standalone** Vencord plugin (zero dependencies on other plugins) based 
 - **Auto-accept** newly available quests (detected on login, quest refreshes, and configurable polling).
 - **Cross-platform auto-completion (macOS, Linux, Windows)** for supported task types:
   - `WATCH_VIDEO` & `WATCH_VIDEO_ON_MOBILE`
-  - `PLAY_ON_DESKTOP` (requires Discord Desktop; automatically matches `darwin`, `linux`, or `win32` executable paths)
+  - `ACHIEVEMENT_IN_ACTIVITY` (interactive Launch Quest / mini-game quests via native Electron IPC)
+  - `PLAY_ON_DESKTOP` & `PLAY_ON_DESKTOP_V2` (requires Discord Desktop; automatically matches `darwin`, `linux`, or `win32` executable paths)
   - `STREAM_ON_DESKTOP` (optional, disabled by default — requires streaming any window in a voice channel with 1+ other person)
   - `PLAY_ACTIVITY`
 - **Live active indicator (green dot)**:
@@ -31,6 +32,7 @@ In **Discord Settings → Vencord → Plugins → AutoQuest**:
 - `autoComplete`: Automatically complete accepted quests (default: `true`)
 - `orbsOnly`: Only accept and complete quests that reward Discord Orbs (default: `false`)
 - `completeStreamQuests`: Include `STREAM_ON_DESKTOP` quests (default: `false`)
+- `activityStepDelaySeconds`: Average delay in seconds between mini-game quest progress steps (`0` = instant, default: `15`)
 - `pollIntervalMinutes`: Quest check interval in minutes (default: `30`)
 - `badgeVisibility`: Show Quests icon in the server list (`unclaimed` / `active` [default] / `always`)
 - `desktopNotification`: Show a Vencord notification when a quest is ready to claim (default: `true`)

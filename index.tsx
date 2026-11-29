@@ -6,7 +6,10 @@
 
 import "./style.css";
 
+import { isPluginEnabled } from "@api/PluginManager";
+import { addServerListElement, removeServerListElement, ServerListRenderPosition } from "@api/ServerList";
 import { definePluginSettings } from "@api/Settings";
+import ErrorBoundary from "@components/ErrorBoundary";
 import definePlugin, { OptionType } from "@utils/types";
 import { React } from "@webpack/common";
 
@@ -40,6 +43,13 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Include STREAM_ON_DESKTOP quests (requires streaming any window in a voice channel with 1+ person)",
         default: false,
+    },
+    activityStepDelaySeconds: {
+        type: OptionType.SLIDER,
+        description: "Average delay per step for mini-game quests in seconds (0 = instant, higher = more human-like)",
+        markers: [0, 10, 15, 30, 45],
+        default: 15,
+        stickToMarkers: false,
     },
     pollIntervalMinutes: {
         type: OptionType.SLIDER,
@@ -75,6 +85,7 @@ const settings = definePluginSettings({
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let initialScanTimer: ReturnType<typeof setTimeout> | null = null;
 let isStarted = false;
+let usingServerListApi = false;
 
 function getRunnerOptions() {
     return {
@@ -82,6 +93,7 @@ function getRunnerOptions() {
         autoComplete: settings.store.autoComplete,
         orbsOnly: settings.store.orbsOnly,
         completeStreamQuests: settings.store.completeStreamQuests,
+        activityStepDelaySeconds: settings.store.activityStepDelaySeconds,
         desktopNotification: settings.store.desktopNotification,
         playNotificationSound: settings.store.playNotificationSound,
     };
@@ -111,6 +123,8 @@ function QuestServerListWrapper() {
     const { badgeVisibility } = settings.use(["badgeVisibility"]);
     return <ServerListQuestButton visibility={badgeVisibility as BadgeVisibility} />;
 }
+
+const renderServerListQuestButton = ErrorBoundary.wrap(QuestServerListWrapper, { noop: true });
 
 function QuestHomeActionWrapper() {
     const { completeStreamQuests, orbsOnly } = settings.use(["completeStreamQuests", "orbsOnly"]);
@@ -148,7 +162,13 @@ export default definePlugin({
     start() {
         isStarted = true;
         questRunner.start();
-        startQuestUiObservers(QuestServerListWrapper, QuestHomeActionWrapper);
+        usingServerListApi = isPluginEnabled("ServerListAPI");
+        if (usingServerListApi) {
+            addServerListElement(ServerListRenderPosition.Above, renderServerListQuestButton);
+            startQuestUiObservers(null, QuestHomeActionWrapper);
+        } else {
+            startQuestUiObservers(QuestServerListWrapper, QuestHomeActionWrapper);
+        }
         restartPollingTimer();
 
         initialScanTimer = setTimeout(async () => {
@@ -169,6 +189,10 @@ export default definePlugin({
             pollTimer = null;
         }
         questRunner.stop();
+        if (usingServerListApi) {
+            removeServerListElement(ServerListRenderPosition.Above, renderServerListQuestButton);
+            usingServerListApi = false;
+        }
         stopQuestUiObservers();
     },
 });

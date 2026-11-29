@@ -6,6 +6,7 @@
 
 import { showNotification } from "@api/Notifications";
 import { Logger } from "@utils/Logger";
+import type { PluginNative } from "@utils/types";
 import { findByCodeLazy, findStoreLazy } from "@webpack";
 import {
     ApplicationStreamingStore,
@@ -31,6 +32,13 @@ const logger = new Logger("AutoQuest", "#f23f42");
 
 export const QUEST_PAGE = "/quest-home";
 const ENROLL_COOLDOWN_MS = 10 * 60 * 1000;
+const FAILED_COOLDOWN_MS = 15 * 60 * 1000;
+
+const AutoQuestNative = (
+    typeof VencordNative !== "undefined"
+        ? VencordNative?.pluginHelpers?.AutoQuest
+        : undefined
+) as PluginNative<typeof import("./native")> | undefined;
 
 export const QuestsStore = findStoreLazy("QuestStore") as QuestsStoreType;
 
@@ -70,6 +78,34 @@ function getQuestCTA(): { START_QUEST?: string; ACCEPT_QUEST?: string } | null {
     } catch {
         return null;
     }
+}
+
+async function getActivityProxyTicket(appId: string): Promise<string | undefined> {
+    try {
+        const fn = Vencord.Webpack.findByCode(".expiresAt>", ".ticket;") as ((id: string) => Promise<unknown>) | undefined;
+        if (typeof fn !== "function") return undefined;
+        const result = await fn(appId);
+        if (typeof result === "string" && result.length > 0) return result;
+        if (result && typeof result === "object" && "ticket" in result) {
+            const ticket = (result as { ticket?: unknown }).ticket;
+            if (typeof ticket === "string" && ticket.length > 0) return ticket;
+        }
+        return undefined;
+    } catch (err) {
+        logger.warn(`Failed to get proxy ticket for ${appId}`, err);
+        return undefined;
+    }
+}
+
+async function getApplicationGrantId(appId: string): Promise<string | null> {
+    const response = await RestAPI.get({ url: "/oauth2/tokens" });
+    const grants: unknown = response.body;
+    if (!Array.isArray(grants)) return null;
+    const match = grants.find(
+        (grant: { id?: unknown; application?: { id?: unknown } } | null) =>
+            grant && typeof grant.id === "string" && grant.application?.id === appId
+    ) as { id: string } | undefined;
+    return match?.id ?? null;
 }
 
 let soundModuleCache: { playSound?: (name: string, volume?: number) => void } | null | undefined;
@@ -170,17 +206,28 @@ export function hasOrbsReward(quest: Quest): boolean {
     );
 }
 
-export function getAvailableRunnableQuests(completeStreamQuests: boolean, orbsOnly = false): Quest[] {
+function isTaskRunnableNow(task: SupportedTaskName, completeStreamQuests: boolean): boolean {
     const isApp = typeof (window as unknown as { DiscordNative?: unknown }).DiscordNative !== "undefined";
+    if (task === "STREAM_ON_DESKTOP" && !completeStreamQuests) return false;
+    if ((task === "PLAY_ON_DESKTOP" || task === "PLAY_ON_DESKTOP_V2" || task === "STREAM_ON_DESKTOP") && !isApp) return false;
+    if (
+        task === "ACHIEVEMENT_IN_ACTIVITY"
+        && !(AutoQuestNative?.authorizeActivityAchievement && AutoQuestNative?.submitActivityAchievementProgress)
+        && !AutoQuestNative?.completeActivityAchievement
+    ) {
+        return false;
+    }
+    return true;
+}
+
+export function getAvailableRunnableQuests(completeStreamQuests: boolean, orbsOnly = false): Quest[] {
     return getAllQuests().filter(quest => {
         if (quest.userStatus?.completedAt) return false;
         if (isQuestExpired(quest)) return false;
         if (orbsOnly && !hasOrbsReward(quest)) return false;
         const task = getSupportedTask(quest);
         if (!task) return false;
-        if (task === "STREAM_ON_DESKTOP" && !completeStreamQuests) return false;
-        if ((task === "PLAY_ON_DESKTOP" || task === "STREAM_ON_DESKTOP") && !isApp) return false;
-        return true;
+        return isTaskRunnableNow(task, completeStreamQuests);
     });
 }
 
@@ -206,6 +253,7 @@ class QuestRunner {
     private scanning = false;
     private cleanupFns: Array<() => void> = [];
     private attemptedEnrollAt = new Map<string, number>();
+    private failedQuestAt = new Map<string, number>();
     private notifiedQuestIds = new Set<string>();
     private listeners = new Set<StateListener>();
 
@@ -299,9 +347,13 @@ class QuestRunner {
 
         try {
             const questCTA = getQuestCTA();
-            const cta = taskName === "WATCH_VIDEO" || taskName === "WATCH_VIDEO_ON_MOBILE" || taskName === "PLAY_ACTIVITY"
-                ? (questCTA?.START_QUEST ?? "START_QUEST")
-                : (questCTA?.ACCEPT_QUEST ?? "ACCEPT_QUEST");
+            const cta =
+                taskName === "WATCH_VIDEO"
+                || taskName === "WATCH_VIDEO_ON_MOBILE"
+                || taskName === "PLAY_ACTIVITY"
+                || taskName === "ACHIEVEMENT_IN_ACTIVITY"
+                    ? (questCTA?.START_QUEST ?? "START_QUEST")
+                    : (questCTA?.ACCEPT_QUEST ?? "ACCEPT_QUEST");
 
             const result = await enrollInQuestNative(quest.id, {
                 questContent: 11,
@@ -382,17 +434,16 @@ class QuestRunner {
             }
 
             const refreshed = getAllQuests();
-            const isApp = typeof (window as unknown as { DiscordNative?: unknown }).DiscordNative !== "undefined";
 
             const runnable = refreshed.filter(quest => {
                 if (!quest.userStatus?.enrolledAt || quest.userStatus?.completedAt) return false;
                 if (isQuestExpired(quest)) return false;
                 if (options.orbsOnly && !hasOrbsReward(quest)) return false;
+                const failedAt = this.failedQuestAt.get(quest.id);
+                if (failedAt && Date.now() - failedAt < FAILED_COOLDOWN_MS) return false;
                 const task = getSupportedTask(quest);
                 if (!task) return false;
-                if (task === "STREAM_ON_DESKTOP" && !options.completeStreamQuests) return false;
-                if ((task === "PLAY_ON_DESKTOP" || task === "STREAM_ON_DESKTOP") && !isApp) return false;
-                return true;
+                return isTaskRunnableNow(task, options.completeStreamQuests);
             });
 
             logger.info(`scanAndProcess: runnable=${runnable.length}`);
@@ -440,11 +491,23 @@ class QuestRunner {
         try {
             if (taskName === "WATCH_VIDEO" || taskName === "WATCH_VIDEO_ON_MOBILE") {
                 completed = await this.completeVideoQuest(quest, taskName, initialSecondsDone, secondsNeeded);
-            } else if (taskName === "PLAY_ON_DESKTOP") {
+            } else if (taskName === "ACHIEVEMENT_IN_ACTIVITY") {
                 if (!applicationId) {
-                    logger.warn(`Missing applicationId for PLAY_ON_DESKTOP quest "${questName}"`);
+                    logger.warn(`Missing applicationId for ACHIEVEMENT_IN_ACTIVITY quest "${questName}"`);
                 } else {
-                    completed = await this.completePlayOnDesktopQuest(quest, applicationId, secondsDoneOrZero(initialSecondsDone), secondsNeeded);
+                    completed = await this.completeActivityAchievementQuest(
+                        quest,
+                        applicationId,
+                        secondsDoneOrZero(initialSecondsDone),
+                        secondsNeeded,
+                        options.activityStepDelaySeconds
+                    );
+                }
+            } else if (taskName === "PLAY_ON_DESKTOP" || taskName === "PLAY_ON_DESKTOP_V2") {
+                if (!applicationId) {
+                    logger.warn(`Missing applicationId for ${taskName} quest "${questName}"`);
+                } else {
+                    completed = await this.completePlayOnDesktopQuest(quest, taskName, applicationId, secondsDoneOrZero(initialSecondsDone), secondsNeeded);
                 }
             } else if (taskName === "STREAM_ON_DESKTOP") {
                 if (!applicationId) {
@@ -462,11 +525,21 @@ class QuestRunner {
             this.setState(null);
         }
 
+        if (!completed && !this.aborted) {
+            this.failedQuestAt.set(quest.id, Date.now());
+        }
+
         if (completed && !this.aborted) {
+            this.failedQuestAt.delete(quest.id);
             const latestQuest = getQuestStore()?.getQuest(quest.id) ?? quest;
             this.notifyQuestReadyToClaim(latestQuest, options);
             await fetchCurrentQuests();
             if (!this.aborted) {
+                if (options.activityStepDelaySeconds > 0) {
+                    const cooldownMs = 5000 + Math.floor(Math.random() * 5000);
+                    const ok = await this.abortableSleep(cooldownMs);
+                    if (!ok) return;
+                }
                 void this.scanAndProcess(options);
             }
         }
@@ -526,8 +599,187 @@ class QuestRunner {
         return true;
     }
 
+    private async completeActivityAchievementQuest(
+        quest: Quest,
+        applicationId: string,
+        initialSecondsDone: number,
+        secondsNeeded: number,
+        stepDelaySeconds: number
+    ): Promise<boolean> {
+        const questName = quest.config.messages.questName;
+        const canStep = Boolean(
+            AutoQuestNative?.authorizeActivityAchievement
+            && AutoQuestNative?.submitActivityAchievementProgress
+        );
+        if (!canStep && !AutoQuestNative?.completeActivityAchievement) {
+            logger.warn(`AutoQuestNative achievement helpers unavailable for "${questName}"`);
+            return false;
+        }
+
+        const safeTarget = Math.max(1, Math.round(secondsNeeded));
+        const safeStart = Math.max(0, Math.min(safeTarget - 1, Math.floor(initialSecondsDone)));
+        const usePacing = stepDelaySeconds > 0;
+
+        const milestones: number[] = [];
+        if (!usePacing || safeTarget - safeStart <= 1) {
+            milestones.push(safeTarget);
+        } else {
+            const steps = Math.min(6, safeTarget - safeStart);
+            for (let i = 1; i <= steps; i++) {
+                const value = i === steps
+                    ? safeTarget
+                    : Math.min(safeTarget, safeStart + Math.ceil(((safeTarget - safeStart) * i) / steps));
+                if (milestones[milestones.length - 1] !== value) {
+                    milestones.push(value);
+                }
+            }
+        }
+
+        const nextDelayMs = () => {
+            if (!usePacing) return 0;
+            const baseMs = Math.max(2000, stepDelaySeconds * 1000);
+            const jitter = 0.65 + Math.random() * 0.7; // 65%..135%
+            return Math.max(2000, Math.round(baseMs * jitter));
+        };
+
+        let hadGrant = true;
+        let authorizationSucceeded = false;
+
+        try {
+            try {
+                hadGrant = (await getApplicationGrantId(applicationId)) !== null;
+            } catch {
+                hadGrant = true;
+            }
+            if (this.aborted) return false;
+
+            const query = new URLSearchParams({
+                client_id: applicationId,
+                response_type: "code",
+                scope: "identify applications.entitlements",
+                state: "",
+            });
+            const authRes = await RestAPI.post({
+                url: `/oauth2/authorize?${query}`,
+                body: { authorize: true },
+            });
+
+            const location: unknown = authRes?.body?.location;
+            const authCode = typeof location === "string"
+                ? new URL(location).searchParams.get("code")
+                : null;
+            authorizationSucceeded = Boolean(authCode);
+
+            if (this.aborted || !authCode) {
+                if (!authCode) {
+                    logger.warn(`Missing OAuth2 code for ACHIEVEMENT_IN_ACTIVITY quest "${questName}"`);
+                }
+                return false;
+            }
+
+            const proxyTicket = await getActivityProxyTicket(applicationId);
+            if (this.aborted) return false;
+
+            logger.info(
+                `Completing ACHIEVEMENT_IN_ACTIVITY quest "${questName}" (app=${applicationId}, milestones=[${milestones.join(",")}], avgStepDelay=${stepDelaySeconds}s, hasTicket=${Boolean(proxyTicket)})...`
+            );
+
+            if (canStep) {
+                const authResult = await AutoQuestNative!.authorizeActivityAchievement(
+                    applicationId,
+                    authCode,
+                    quest.id,
+                    proxyTicket
+                );
+
+                if (!authResult?.token) {
+                    logger.warn(`ACHIEVEMENT_IN_ACTIVITY auth failed for "${questName}": ${authResult?.error ?? "unknown error"}`);
+                    return false;
+                }
+
+                for (const stepValue of milestones) {
+                    const delayMs = nextDelayMs();
+                    if (delayMs > 0) {
+                        const ok = await this.abortableSleep(delayMs);
+                        if (!ok) return false;
+                    }
+
+                    const stepResult = await AutoQuestNative!.submitActivityAchievementProgress(
+                        applicationId,
+                        authResult.token,
+                        stepValue,
+                        quest.id,
+                        proxyTicket
+                    );
+
+                    if (!stepResult?.success) {
+                        if (stepValue < safeTarget) {
+                            logger.warn(`Intermediate progress ${stepValue}/${safeTarget} failed for "${questName}": ${stepResult?.error ?? "unknown"}`);
+                            continue;
+                        }
+                        logger.warn(`ACHIEVEMENT_IN_ACTIVITY failed for "${questName}": ${stepResult?.error ?? "unknown error"}`);
+                        return false;
+                    }
+
+                    this.setState({
+                        questId: quest.id,
+                        questName,
+                        taskName: "ACHIEVEMENT_IN_ACTIVITY",
+                        secondsDone: stepValue,
+                        secondsNeeded: safeTarget,
+                    });
+                }
+            } else {
+                const delayMs = nextDelayMs();
+                if (delayMs > 0) {
+                    const ok = await this.abortableSleep(delayMs);
+                    if (!ok) return false;
+                }
+
+                const result = await AutoQuestNative!.completeActivityAchievement(
+                    applicationId,
+                    authCode,
+                    safeTarget,
+                    quest.id,
+                    proxyTicket
+                );
+
+                if (!result?.success) {
+                    logger.warn(`ACHIEVEMENT_IN_ACTIVITY failed for "${questName}": ${result?.error ?? "unknown error"}`);
+                    return false;
+                }
+
+                this.setState({
+                    questId: quest.id,
+                    questName,
+                    taskName: "ACHIEVEMENT_IN_ACTIVITY",
+                    secondsDone: safeTarget,
+                    secondsNeeded: safeTarget,
+                });
+            }
+
+            logger.info(`ACHIEVEMENT_IN_ACTIVITY quest "${questName}" completed!`);
+            return true;
+        } catch (err) {
+            logger.error(`ACHIEVEMENT_IN_ACTIVITY error for "${questName}"`, err);
+            return false;
+        } finally {
+            if (authorizationSucceeded && !hadGrant) {
+                try {
+                    const grantId = await getApplicationGrantId(applicationId);
+                    if (grantId) {
+                        await RestAPI.del({ url: `/oauth2/tokens/${encodeURIComponent(grantId)}` });
+                    }
+                } catch (deauthErr) {
+                    logger.warn(`Failed to revoke temporary OAuth2 grant for ${applicationId}`, deauthErr);
+                }
+            }
+        }
+    }
+
     private async completePlayOnDesktopQuest(
         quest: Quest,
+        taskName: "PLAY_ON_DESKTOP" | "PLAY_ON_DESKTOP_V2",
         applicationId: string,
         initialSecondsDone: number,
         secondsNeeded: number
@@ -631,18 +883,18 @@ class QuestRunner {
 
                 const progress = quest.config.configVersion === 1
                     ? (data?.userStatus?.streamProgressSeconds ?? 0)
-                    : Math.floor(data?.userStatus?.progress?.PLAY_ON_DESKTOP?.value ?? 0);
+                    : Math.floor(data?.userStatus?.progress?.[taskName]?.value ?? 0);
 
                 this.setState({
                     questId: quest.id,
                     questName,
-                    taskName: "PLAY_ON_DESKTOP",
+                    taskName,
                     secondsDone: progress,
                     secondsNeeded,
                 });
 
                 if (progress >= secondsNeeded || data?.userStatus?.completedAt) {
-                    logger.info(`PLAY_ON_DESKTOP quest "${questName}" completed!`);
+                    logger.info(`${taskName} quest "${questName}" completed!`);
                     if (!settled) {
                         settled = true;
                         rgs.getRunningGames = realGetRunningGames;
@@ -807,6 +1059,7 @@ class QuestRunner {
 
         this.aborted = false;
         this.attemptedEnrollAt.clear();
+        this.failedQuestAt.clear();
 
         showToast({
             text: "AutoQuest: checking for available quests...",
