@@ -83,6 +83,10 @@ if [ "$SCRIPT_REAL" != "$TARGET_REAL" ]; then
     echo "Plugin files copied to $TARGET_DIR"
 fi
 
+if LOCAL_SHA="$(git -C "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null || true)" && [[ "$LOCAL_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
+    printf '%s\n' "$LOCAL_SHA" > "$TARGET_DIR/.autoquest-version"
+fi
+
 cd "$VENCORD_DIR"
 
 if [ ! -d "$VENCORD_DIR/node_modules" ]; then

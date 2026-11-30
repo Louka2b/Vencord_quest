@@ -11,7 +11,7 @@ import { addServerListElement, removeServerListElement, ServerListRenderPosition
 import { definePluginSettings } from "@api/Settings";
 import ErrorBoundary from "@components/ErrorBoundary";
 import definePlugin, { OptionType } from "@utils/types";
-import { React } from "@webpack/common";
+import { React, useState } from "@webpack/common";
 
 import {
     type BadgeVisibility,
@@ -21,7 +21,7 @@ import {
     stopQuestUiObservers,
     syncSidebarQuestBadge,
 } from "./QuestBadge";
-import { fetchCurrentQuests, questRunner } from "./questRunner";
+import { fetchCurrentQuests, questRunner, runAutoQuestUpdateCheck } from "./questRunner";
 
 const settings = definePluginSettings({
     autoAccept: {
@@ -80,10 +80,40 @@ const settings = definePluginSettings({
         description: "Play a DM notification sound when a quest is ready to claim",
         default: true,
     },
+    autoUpdate: {
+        type: OptionType.BOOLEAN,
+        description: "Automatically check for and install AutoQuest updates from GitHub on startup",
+        default: true,
+    },
+    updateNow: {
+        type: OptionType.COMPONENT,
+        component: function UpdateNowButton() {
+            const [checking, setChecking] = useState(false);
+            return (
+                <button
+                    type="button"
+                    className="vc-autoquest-force-btn"
+                    disabled={checking}
+                    onClick={async () => {
+                        if (checking) return;
+                        setChecking(true);
+                        try {
+                            await runAutoQuestUpdateCheck(true);
+                        } finally {
+                            setChecking(false);
+                        }
+                    }}
+                >
+                    {checking ? "Checking..." : "Check for Updates Now"}
+                </button>
+            );
+        },
+    },
 });
 
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let initialScanTimer: ReturnType<typeof setTimeout> | null = null;
+let autoUpdateTimer: ReturnType<typeof setTimeout> | null = null;
 let isStarted = false;
 let usingServerListApi = false;
 
@@ -176,6 +206,13 @@ export default definePlugin({
             await fetchCurrentQuests();
             triggerScan();
         }, 2500);
+
+        if (settings.store.autoUpdate) {
+            autoUpdateTimer = setTimeout(() => {
+                if (!isStarted || !settings.store.autoUpdate) return;
+                void runAutoQuestUpdateCheck(false);
+            }, 10_000);
+        }
     },
 
     stop() {
@@ -183,6 +220,10 @@ export default definePlugin({
         if (initialScanTimer) {
             clearTimeout(initialScanTimer);
             initialScanTimer = null;
+        }
+        if (autoUpdateTimer) {
+            clearTimeout(autoUpdateTimer);
+            autoUpdateTimer = null;
         }
         if (pollTimer) {
             clearInterval(pollTimer);

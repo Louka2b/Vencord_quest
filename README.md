@@ -37,6 +37,8 @@ In **Discord Settings → Vencord → Plugins → AutoQuest**:
 - `badgeVisibility`: Show Quests icon in the server list (`unclaimed` / `active` [default] / `always`)
 - `desktopNotification`: Show a Vencord notification when a quest is ready to claim (default: `true`)
 - `playNotificationSound`: Play a DM notification sound when a quest is ready to claim (default: `true`)
+- `autoUpdate`: Automatically check for and install AutoQuest updates from GitHub (`Louka2b/Vencord_quest`) on startup, rebuild Vencord, and redeploy to Discord Desktop (default: `true`)
+- **Check for Updates Now**: Manual update button in plugin settings
 
 ## Installation (Discord Desktop only, not Vesktop)
 

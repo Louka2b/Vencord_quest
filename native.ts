@@ -4,7 +4,39 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import { execFile } from "child_process";
 import type { IpcMainInvokeEvent } from "electron";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
+import { homedir } from "os";
+import { delimiter, join } from "path";
+import { promisify } from "util";
+
+const execFileAsync = promisify(execFile);
+
+const GITHUB_REPO = "Louka2b/Vencord_quest";
+const GITHUB_BRANCH = "main";
+const PLUGIN_FILES = [
+    "index.tsx",
+    "native.ts",
+    "types.ts",
+    "questRunner.ts",
+    "QuestBadge.tsx",
+    "style.css",
+] as const;
+const DISCORD_BUNDLE_FILES = [
+    "patcher.js",
+    "patcher.js.LEGAL.txt",
+    "patcher.js.map",
+    "preload.js",
+    "preload.js.map",
+    "renderer.js",
+    "renderer.js.LEGAL.txt",
+    "renderer.js.map",
+    "renderer.css",
+    "renderer.css.map",
+] as const;
+const VERSION_FILE = ".autoquest-version";
+let updateInProgress = false;
 
 const ALLOWED_ORIGINS = new Set([
     "https://discord.com",
@@ -247,4 +279,285 @@ export async function completeActivityAchievement(
     }
 
     return { success: true, error: null };
+}
+
+function buildAugmentedEnv(): NodeJS.ProcessEnv {
+    const env = { ...process.env };
+    const home = homedir();
+    const extraPaths: string[] = [];
+
+    if (process.platform === "win32") {
+        if (process.env.APPDATA) extraPaths.push(join(process.env.APPDATA, "npm"));
+        if (process.env.LOCALAPPDATA) extraPaths.push(join(process.env.LOCALAPPDATA, "pnpm"));
+        if (process.env.ProgramFiles) extraPaths.push(join(process.env.ProgramFiles, "nodejs"));
+    } else {
+        extraPaths.push(
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            join(home, ".local", "share", "pnpm"),
+            join(home, ".volta", "bin"),
+            join(home, ".bun", "bin"),
+            join(home, ".npm-global", "bin"),
+            "/usr/bin",
+            "/bin",
+        );
+
+        const nvmDir = join(home, ".nvm", "versions", "node");
+        if (existsSync(nvmDir)) {
+            try {
+                const versions = readdirSync(nvmDir).sort().reverse();
+                if (versions[0]) {
+                    extraPaths.unshift(join(nvmDir, versions[0], "bin"));
+                }
+            } catch {
+                // Ignore nvm directory read errors
+            }
+        }
+    }
+
+    const currentPath = env.PATH ?? env.Path ?? "";
+    const merged = [...extraPaths, ...currentPath.split(delimiter).filter(Boolean)];
+    const unique = Array.from(new Set(merged)).join(delimiter);
+    env.PATH = unique;
+    if (process.platform === "win32") {
+        env.Path = unique;
+    }
+    return env;
+}
+
+function findVencordSourceDir(): string | null {
+    const home = homedir();
+    const candidates: string[] = [];
+    if (process.env.VENCORD_DIR) candidates.push(process.env.VENCORD_DIR);
+    candidates.push(
+        join(home, "Vencord"),
+        join(home, "vencord"),
+        join(home, "Documents", "Vencord"),
+        join(home, "src", "Vencord"),
+        join(home, ".local", "share", "Vencord-src"),
+    );
+    if (process.platform === "win32" && process.env.LOCALAPPDATA) {
+        candidates.push(join(process.env.LOCALAPPDATA, "Vencord-src"));
+    }
+
+    const unique = Array.from(new Set(candidates));
+    const withAutoQuest = unique.find(dir =>
+        existsSync(join(dir, "package.json")) && existsSync(join(dir, "src", "userplugins", "autoQuest"))
+    );
+    if (withAutoQuest) return withAutoQuest;
+
+    return unique.find(dir =>
+        existsSync(join(dir, "package.json")) && existsSync(join(dir, "src", "plugins"))
+    ) ?? null;
+}
+
+function getDiscordVencordDistDirs(): string[] {
+    const home = homedir();
+    const candidates: string[] = [];
+
+    if (process.platform === "darwin") {
+        candidates.push(join(home, "Library", "Application Support", "Vencord", "dist"));
+    } else if (process.platform === "linux") {
+        const xdgConfig = process.env.XDG_CONFIG_HOME || join(home, ".config");
+        candidates.push(
+            join(xdgConfig, "Vencord", "dist"),
+            join(home, ".config", "Vencord", "dist"),
+            join(home, ".config", "VencordData", "dist"),
+            join(home, ".var", "app", "com.discordapp.Discord", "config", "Vencord", "dist"),
+            join(home, ".var", "app", "com.discordapp.DiscordPTB", "config", "Vencord", "dist"),
+            join(home, ".var", "app", "com.discordapp.DiscordCanary", "config", "Vencord", "dist"),
+            join(home, "snap", "discord", "current", ".config", "Vencord", "dist"),
+        );
+    } else if (process.platform === "win32" && process.env.APPDATA) {
+        candidates.push(join(process.env.APPDATA, "Vencord", "dist"));
+    }
+
+    return Array.from(new Set(candidates)).filter(dir => existsSync(dir));
+}
+
+async function runPnpmBuild(vencordDir: string): Promise<void> {
+    const env = buildAugmentedEnv();
+    const attempts: Array<{ cmd: string; args: string[] }> = [
+        { cmd: "pnpm", args: ["build"] },
+        { cmd: "corepack", args: ["pnpm", "build"] },
+        { cmd: "npx", args: ["--yes", "pnpm", "build"] },
+    ];
+
+    let lastError = "pnpm not found.";
+    for (const attempt of attempts) {
+        try {
+            await execFileAsync(attempt.cmd, attempt.args, {
+                cwd: vencordDir,
+                env,
+                timeout: 120_000,
+                windowsHide: true,
+                shell: process.platform === "win32",
+            });
+            return;
+        } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            lastError = msg;
+            if (!/ENOENT|not recognized|command not found/i.test(msg)) {
+                throw new Error(`Vencord build failed: ${msg}`);
+            }
+        }
+    }
+
+    throw new Error(`Could not run pnpm build: ${lastError}`);
+}
+
+export async function checkAndUpdatePlugin(
+    event: IpcMainInvokeEvent,
+    options?: { autoInstall?: boolean }
+): Promise<{
+    status: "up_to_date" | "update_available" | "updated" | "busy" | "error";
+    currentSha?: string;
+    latestSha?: string;
+    message?: string;
+    error?: string;
+}> {
+    if (!isTrustedSender(event)) {
+        return { status: "error", error: "Untrusted request sender." };
+    }
+
+    if (updateInProgress) {
+        return { status: "busy" };
+    }
+
+    updateInProgress = true;
+    try {
+        const commitRes = await fetch(
+            `https://api.github.com/repos/${GITHUB_REPO}/commits/${GITHUB_BRANCH}`,
+            {
+                headers: {
+                    "Accept": "application/vnd.github+json",
+                    "User-Agent": "AutoQuest-Vencord-Plugin",
+                },
+                redirect: "error",
+                signal: AbortSignal.timeout(15_000),
+            }
+        );
+
+        if (!commitRes.ok) {
+            await commitRes.body?.cancel();
+            return { status: "error", error: `GitHub API HTTP ${commitRes.status}.` };
+        }
+
+        const commitData = await commitRes.json() as {
+            sha?: unknown;
+            commit?: { message?: unknown };
+        };
+        const remoteSha = typeof commitData?.sha === "string" ? commitData.sha.trim() : "";
+        if (!/^[0-9a-f]{40}$/i.test(remoteSha)) {
+            return { status: "error", error: "Invalid commit SHA returned by GitHub." };
+        }
+        const commitMessage = typeof commitData?.commit?.message === "string"
+            ? commitData.commit.message.split("\n")[0].slice(0, 120)
+            : undefined;
+
+        const vencordDir = findVencordSourceDir();
+        if (!vencordDir) {
+            return { status: "error", error: "Vencord source folder not found (expected ~/Vencord)." };
+        }
+
+        const pluginDir = join(vencordDir, "src", "userplugins", "autoQuest");
+        const versionPath = join(pluginDir, VERSION_FILE);
+        const localSha = existsSync(versionPath) ? readFileSync(versionPath, "utf8").trim() : undefined;
+
+        if (localSha === remoteSha) {
+            return { status: "up_to_date", currentSha: localSha, latestSha: remoteSha };
+        }
+
+        const downloaded = new Map<string, string>();
+        for (const file of PLUGIN_FILES) {
+            const rawRes = await fetch(
+                `https://raw.githubusercontent.com/${GITHUB_REPO}/${remoteSha}/${file}`,
+                {
+                    headers: { "User-Agent": "AutoQuest-Vencord-Plugin" },
+                    redirect: "error",
+                    signal: AbortSignal.timeout(20_000),
+                }
+            );
+            if (!rawRes.ok) {
+                await rawRes.body?.cancel();
+                return { status: "error", error: `Failed to download ${file} (HTTP ${rawRes.status}).` };
+            }
+            const text = await rawRes.text();
+            if (!text) {
+                return { status: "error", error: `Downloaded ${file} was empty.` };
+            }
+            downloaded.set(file, text);
+        }
+
+        mkdirSync(pluginDir, { recursive: true });
+
+        let allIdentical = true;
+        const backups = new Map<string, string | null>();
+        for (const file of PLUGIN_FILES) {
+            const targetPath = join(pluginDir, file);
+            const existing = existsSync(targetPath) ? readFileSync(targetPath, "utf8") : null;
+            backups.set(file, existing);
+            if (existing !== downloaded.get(file)) {
+                allIdentical = false;
+            }
+        }
+
+        if (allIdentical) {
+            writeFileSync(versionPath, `${remoteSha}\n`, "utf8");
+            return { status: "up_to_date", currentSha: remoteSha, latestSha: remoteSha };
+        }
+
+        if (options?.autoInstall === false) {
+            return {
+                status: "update_available",
+                currentSha: localSha,
+                latestSha: remoteSha,
+                message: commitMessage,
+            };
+        }
+
+        for (const [file, content] of downloaded.entries()) {
+            writeFileSync(join(pluginDir, file), content, "utf8");
+        }
+
+        try {
+            await runPnpmBuild(vencordDir);
+        } catch (buildErr) {
+            // Restore previous plugin files if build fails so Vencord stays healthy
+            for (const [file, prevContent] of backups.entries()) {
+                if (prevContent !== null) {
+                    writeFileSync(join(pluginDir, file), prevContent, "utf8");
+                }
+            }
+            return {
+                status: "error",
+                error: buildErr instanceof Error ? buildErr.message : String(buildErr),
+            };
+        }
+
+        const builtDist = join(vencordDir, "dist");
+        for (const distDir of getDiscordVencordDistDirs()) {
+            for (const bundleFile of DISCORD_BUNDLE_FILES) {
+                const src = join(builtDist, bundleFile);
+                if (existsSync(src)) {
+                    copyFileSync(src, join(distDir, bundleFile));
+                }
+            }
+        }
+
+        writeFileSync(versionPath, `${remoteSha}\n`, "utf8");
+        return {
+            status: "updated",
+            currentSha: localSha,
+            latestSha: remoteSha,
+            message: commitMessage,
+        };
+    } catch (err) {
+        return {
+            status: "error",
+            error: err instanceof Error ? err.message : String(err),
+        };
+    } finally {
+        updateInProgress = false;
+    }
 }

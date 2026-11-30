@@ -1113,3 +1113,70 @@ function secondsDoneOrZero(val: number): number {
 }
 
 export const questRunner = new QuestRunner();
+
+export async function runAutoQuestUpdateCheck(manual: boolean): Promise<void> {
+    if (!AutoQuestNative?.checkAndUpdatePlugin) {
+        if (manual) {
+            showToast({
+                text: "AutoQuest: native updater unavailable (restart Discord completely).",
+                variant: "critical",
+            });
+        }
+        return;
+    }
+
+    if (manual) {
+        showToast({
+            text: "AutoQuest: checking for updates...",
+            variant: "default",
+        });
+    }
+
+    try {
+        const res = await AutoQuestNative.checkAndUpdatePlugin({ autoInstall: true });
+        if (res.status === "updated") {
+            const shortSha = res.latestSha ? res.latestSha.slice(0, 7) : "latest";
+            const summary = res.message ? ` (${res.message})` : "";
+            logger.info(`AutoQuest updated to ${shortSha}${summary}. Restart Discord to apply.`);
+            showNotification({
+                title: "AutoQuest Updated!",
+                body: `Updated to ${shortSha}${summary}. Fully quit and relaunch Discord to apply.`,
+                dismissOnClick: true,
+            });
+            showToast({
+                text: `AutoQuest updated (${shortSha})! Quit & relaunch Discord to apply.`,
+                variant: "success",
+            });
+        } else if (res.status === "up_to_date") {
+            if (manual) {
+                showToast({
+                    text: "AutoQuest is already up to date!",
+                    variant: "success",
+                });
+            }
+        } else if (res.status === "busy") {
+            if (manual) {
+                showToast({
+                    text: "AutoQuest: update check already in progress...",
+                    variant: "default",
+                });
+            }
+        } else if (res.status === "error") {
+            logger.warn("AutoQuest update check failed:", res.error);
+            if (manual) {
+                showToast({
+                    text: `AutoQuest update failed: ${res.error ?? "unknown error"}`,
+                    variant: "critical",
+                });
+            }
+        }
+    } catch (err) {
+        logger.warn("AutoQuest update check error:", err);
+        if (manual) {
+            showToast({
+                text: `AutoQuest update failed: ${err instanceof Error ? err.message : String(err)}`,
+                variant: "critical",
+            });
+        }
+    }
+}

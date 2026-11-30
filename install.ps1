@@ -87,6 +87,15 @@ if ($ScriptFull -ne $TargetFull) {
     Write-Host "Plugin files copied to $TargetDir"
 }
 
+try {
+    $LocalSha = (& git -C $ScriptDir rev-parse HEAD 2>$null).Trim()
+    if ($LocalSha -match "^[0-9a-fA-F]{40}$") {
+        Set-Content -Path (Join-Path $TargetDir ".autoquest-version") -Value $LocalSha -Encoding UTF8
+    }
+} catch {
+    # Ignore if installer folder is not a git checkout
+}
+
 Push-Location $VencordDir
 try {
     if (-not (Test-Path (Join-Path $VencordDir "node_modules"))) {
