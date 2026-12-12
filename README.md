@@ -55,10 +55,12 @@ Optionally override the Vencord path with `VENCORD_DIR=/path/to/Vencord ./instal
 
 ### Windows
 
-In **PowerShell**:
+**Easiest (1-click):** Double-click **`install.bat`** in File Explorer.
+
+Or in **PowerShell**:
 
 ```powershell
-.\install.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 (Optionally pass `-VencordDir C:\path\to\Vencord`, or run `./install.sh` via Git Bash.)

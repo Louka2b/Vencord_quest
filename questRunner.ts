@@ -816,7 +816,8 @@ class QuestRunner {
             ?? executables[0];
         const exeOs = matchedExe?.os ?? currentOs;
         const safeAppName = String(appData.name ?? applicationId).replace(/[\/\\:*?"<>|]/g, "");
-        const exeName: string = matchedExe?.name?.replace(">", "") ?? safeAppName;
+        let exeName: string = matchedExe?.name?.replace(/>/g, "")
+            ?? (exeOs === "win32" ? `${safeAppName}.exe` : safeAppName);
 
         let cmdLine: string;
         let exePath: string;
@@ -827,8 +828,13 @@ class QuestRunner {
             cmdLine = `/usr/bin/${exeName}`;
             exePath = cmdLine;
         } else {
-            cmdLine = `C:\\Program Files\\${appData.name}\\${exeName}`;
-            exePath = `c:/program files/${String(appData.name ?? applicationId).toLowerCase()}/${exeName}`;
+            if (!/\.[a-z0-9]+$/i.test(exeName)) {
+                exeName = `${exeName}.exe`;
+            }
+            const winExe = exeName.replace(/\//g, "\\");
+            const posixExe = exeName.replace(/\\/g, "/");
+            cmdLine = `C:\\Program Files\\${safeAppName}\\${winExe}`;
+            exePath = `c:/program files/${safeAppName.toLowerCase()}/${posixExe}`;
         }
 
         const fakeGame = {
@@ -869,7 +875,7 @@ class QuestRunner {
                 settled = true;
                 rgs.getRunningGames = realGetRunningGames;
                 rgs.getGameForPID = realGetGameForPID;
-                FluxDispatcher.dispatch({ type: "RUNNING_GAMES_CHANGE", removed: [fakeGame], added: [], games: [] });
+                FluxDispatcher.dispatch({ type: "RUNNING_GAMES_CHANGE", removed: [fakeGame], added: realGames, games: realGames });
                 FluxDispatcher.unsubscribe("QUESTS_SEND_HEARTBEAT_SUCCESS", onHeartbeat);
                 resolve(false);
             });
@@ -899,7 +905,7 @@ class QuestRunner {
                         settled = true;
                         rgs.getRunningGames = realGetRunningGames;
                         rgs.getGameForPID = realGetGameForPID;
-                        FluxDispatcher.dispatch({ type: "RUNNING_GAMES_CHANGE", removed: [fakeGame], added: [], games: [] });
+                        FluxDispatcher.dispatch({ type: "RUNNING_GAMES_CHANGE", removed: [fakeGame], added: realGames, games: realGames });
                         FluxDispatcher.unsubscribe("QUESTS_SEND_HEARTBEAT_SUCCESS", onHeartbeat);
                         unregisterCleanup();
                         resolve(true);

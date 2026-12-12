@@ -8,7 +8,7 @@ import { execFile } from "child_process";
 import type { IpcMainInvokeEvent } from "electron";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
 import { homedir } from "os";
-import { delimiter, join } from "path";
+import { delimiter, dirname, join, resolve } from "path";
 import { promisify } from "util";
 
 const execFileAsync = promisify(execFile);
@@ -289,7 +289,18 @@ function buildAugmentedEnv(): NodeJS.ProcessEnv {
     if (process.platform === "win32") {
         if (process.env.APPDATA) extraPaths.push(join(process.env.APPDATA, "npm"));
         if (process.env.LOCALAPPDATA) extraPaths.push(join(process.env.LOCALAPPDATA, "pnpm"));
-        if (process.env.ProgramFiles) extraPaths.push(join(process.env.ProgramFiles, "nodejs"));
+        if (process.env.ProgramFiles) {
+            extraPaths.push(join(process.env.ProgramFiles, "nodejs"));
+            extraPaths.push(join(process.env.ProgramFiles, "Git", "cmd"));
+        }
+        if (process.env["ProgramFiles(x86)"]) {
+            extraPaths.push(join(process.env["ProgramFiles(x86)"], "nodejs"));
+        }
+        if (process.env.NVM_SYMLINK) extraPaths.push(process.env.NVM_SYMLINK);
+        extraPaths.push(join(home, ".volta", "bin"));
+        if (process.env.LOCALAPPDATA) extraPaths.push(join(process.env.LOCALAPPDATA, "Volta", "bin"));
+        extraPaths.push(join(home, ".bun", "bin"));
+        extraPaths.push(join(home, "scoop", "shims"));
     } else {
         extraPaths.push(
             "/opt/homebrew/bin",
@@ -336,8 +347,13 @@ function findVencordSourceDir(): string | null {
         join(home, "src", "Vencord"),
         join(home, ".local", "share", "Vencord-src"),
     );
-    if (process.platform === "win32" && process.env.LOCALAPPDATA) {
-        candidates.push(join(process.env.LOCALAPPDATA, "Vencord-src"));
+    if (process.platform === "win32") {
+        candidates.push(join(home, "Desktop", "Vencord"), "C:\\Vencord");
+        if (process.env.LOCALAPPDATA) {
+            candidates.push(join(process.env.LOCALAPPDATA, "Vencord-src"));
+            candidates.push(join(process.env.LOCALAPPDATA, "VencordSrc"));
+            candidates.push(join(process.env.LOCALAPPDATA, "Vencord"));
+        }
     }
 
     const unique = Array.from(new Set(candidates));
@@ -368,20 +384,51 @@ function getDiscordVencordDistDirs(): string[] {
             join(home, ".var", "app", "com.discordapp.DiscordCanary", "config", "Vencord", "dist"),
             join(home, "snap", "discord", "current", ".config", "Vencord", "dist"),
         );
-    } else if (process.platform === "win32" && process.env.APPDATA) {
-        candidates.push(join(process.env.APPDATA, "Vencord", "dist"));
+    } else if (process.platform === "win32") {
+        if (process.env.APPDATA) {
+            candidates.push(join(process.env.APPDATA, "Vencord", "dist"));
+            candidates.push(join(process.env.APPDATA, "VencordData", "dist"));
+        }
+        if (process.env.LOCALAPPDATA) {
+            candidates.push(join(process.env.LOCALAPPDATA, "Vencord", "dist"));
+            for (const channel of ["Discord", "DiscordPTB", "DiscordCanary"]) {
+                const channelRoot = join(process.env.LOCALAPPDATA, channel);
+                if (!existsSync(channelRoot)) continue;
+                try {
+                    for (const entry of readdirSync(channelRoot)) {
+                        if (!/^app-/i.test(entry)) continue;
+                        const asarPath = join(channelRoot, entry, "resources", "app.asar");
+                        if (!existsSync(asarPath)) continue;
+                        const content = readFileSync(asarPath, "utf8");
+                        const match = content.match(/require\("([^"\r\n]+patcher\.js)"\)/);
+                        if (match?.[1]) {
+                            const patcherPath = match[1].replace(/\\\\/g, "\\");
+                            candidates.push(dirname(patcherPath));
+                        }
+                    }
+                } catch {
+                    // Ignore unreadable Windows app directories
+                }
+            }
+        }
     }
 
     return Array.from(new Set(candidates)).filter(dir => existsSync(dir));
 }
 
-async function runPnpmBuild(vencordDir: string): Promise<void> {
+async function runPnpmCommand(vencordDir: string, pnpmArgs: string[], timeoutMs: number): Promise<void> {
     const env = buildAugmentedEnv();
-    const attempts: Array<{ cmd: string; args: string[] }> = [
-        { cmd: "pnpm", args: ["build"] },
-        { cmd: "corepack", args: ["pnpm", "build"] },
-        { cmd: "npx", args: ["--yes", "pnpm", "build"] },
-    ];
+    const attempts: Array<{ cmd: string; args: string[] }> = process.platform === "win32"
+        ? [
+            { cmd: "pnpm", args: pnpmArgs },
+            { cmd: "npx", args: ["--yes", "pnpm", ...pnpmArgs] },
+            { cmd: "corepack", args: ["pnpm", ...pnpmArgs] },
+        ]
+        : [
+            { cmd: "pnpm", args: pnpmArgs },
+            { cmd: "corepack", args: ["pnpm", ...pnpmArgs] },
+            { cmd: "npx", args: ["--yes", "pnpm", ...pnpmArgs] },
+        ];
 
     let lastError = "pnpm not found.";
     for (const attempt of attempts) {
@@ -389,21 +436,29 @@ async function runPnpmBuild(vencordDir: string): Promise<void> {
             await execFileAsync(attempt.cmd, attempt.args, {
                 cwd: vencordDir,
                 env,
-                timeout: 120_000,
+                timeout: timeoutMs,
                 windowsHide: true,
                 shell: process.platform === "win32",
             });
             return;
         } catch (err) {
-            const msg = err instanceof Error ? err.message : String(err);
+            const e = err as { message?: string; stderr?: string };
+            const msg = e.stderr?.trim() || e.message || String(err);
             lastError = msg;
             if (!/ENOENT|not recognized|command not found/i.test(msg)) {
-                throw new Error(`Vencord build failed: ${msg}`);
+                throw new Error(`Vencord ${pnpmArgs.join(" ")} failed: ${msg}`);
             }
         }
     }
 
-    throw new Error(`Could not run pnpm build: ${lastError}`);
+    throw new Error(`Could not run pnpm ${pnpmArgs.join(" ")}: ${lastError}`);
+}
+
+async function runPnpmBuild(vencordDir: string): Promise<void> {
+    if (!existsSync(join(vencordDir, "node_modules"))) {
+        await runPnpmCommand(vencordDir, ["install"], 180_000);
+    }
+    await runPnpmCommand(vencordDir, ["build"], 120_000);
 }
 
 export async function checkAndUpdatePlugin(
@@ -462,7 +517,9 @@ export async function checkAndUpdatePlugin(
 
         const pluginDir = join(vencordDir, "src", "userplugins", "autoQuest");
         const versionPath = join(pluginDir, VERSION_FILE);
-        const localSha = existsSync(versionPath) ? readFileSync(versionPath, "utf8").trim() : undefined;
+        const localSha = existsSync(versionPath)
+            ? readFileSync(versionPath, "utf8").replace(/^\uFEFF/, "").trim()
+            : undefined;
 
         if (localSha === remoteSha) {
             return { status: "up_to_date", currentSha: localSha, latestSha: remoteSha };
@@ -493,11 +550,12 @@ export async function checkAndUpdatePlugin(
 
         let allIdentical = true;
         const backups = new Map<string, string | null>();
+        const normalizeEol = (s: string) => s.replace(/\r\n/g, "\n");
         for (const file of PLUGIN_FILES) {
             const targetPath = join(pluginDir, file);
             const existing = existsSync(targetPath) ? readFileSync(targetPath, "utf8") : null;
             backups.set(file, existing);
-            if (existing !== downloaded.get(file)) {
+            if (existing === null || normalizeEol(existing) !== normalizeEol(downloaded.get(file)!)) {
                 allIdentical = false;
             }
         }
@@ -537,10 +595,12 @@ export async function checkAndUpdatePlugin(
 
         const builtDist = join(vencordDir, "dist");
         for (const distDir of getDiscordVencordDistDirs()) {
+            if (resolve(distDir) === resolve(builtDist)) continue;
             for (const bundleFile of DISCORD_BUNDLE_FILES) {
                 const src = join(builtDist, bundleFile);
-                if (existsSync(src)) {
-                    copyFileSync(src, join(distDir, bundleFile));
+                const dst = join(distDir, bundleFile);
+                if (existsSync(src) && resolve(src) !== resolve(dst)) {
+                    copyFileSync(src, dst);
                 }
             }
         }
