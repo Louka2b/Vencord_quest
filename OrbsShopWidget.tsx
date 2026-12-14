@@ -19,7 +19,9 @@ function formatNumber(n: number): string {
 export function OrbsNitroBulkBuyer({ mode }: { mode: "header" | "modal" }) {
     const [shopState, setShopState] = useState<OrbsShopState>(() => orbsShopManager.getState());
     const [popoverOpen, setPopoverOpen] = useState(false);
+    const [popoverPos, setPopoverPos] = useState<{ top: number; left: number; width: number } | null>(null);
     const wrapperRef = useRef<HTMLDivElement | null>(null);
+    const triggerRef = useRef<HTMLButtonElement | null>(null);
 
     const maxAffordable =
         shopState.balance != null && shopState.unitPrice > 0
@@ -49,7 +51,22 @@ export function OrbsNitroBulkBuyer({ mode }: { mode: "header" | "modal" }) {
     }, [maxAffordable]);
 
     useEffect(() => {
-        if (mode !== "header" || !popoverOpen) return;
+        if (mode !== "header" || !popoverOpen) {
+            setPopoverPos(null);
+            return;
+        }
+
+        const updatePopoverPos = () => {
+            const btn = triggerRef.current;
+            if (!btn) return;
+            const rect = btn.getBoundingClientRect();
+            const panelWidth = Math.min(320, Math.max(240, window.innerWidth - 24));
+            const left = Math.max(12, Math.min(window.innerWidth - panelWidth - 12, rect.right - panelWidth));
+            const top = Math.max(12, Math.min(window.innerHeight - 220, rect.bottom + 8));
+            setPopoverPos({ top: Math.round(top), left: Math.round(left), width: Math.round(panelWidth) });
+        };
+
+        updatePopoverPos();
 
         const onKeyDown = (event: KeyboardEvent) => {
             if (event.key === "Escape" && !orbsShopManager.getState().buying) {
@@ -65,9 +82,13 @@ export function OrbsNitroBulkBuyer({ mode }: { mode: "header" | "modal" }) {
             }
         };
 
+        window.addEventListener("resize", updatePopoverPos);
+        window.addEventListener("scroll", updatePopoverPos, true);
         window.addEventListener("keydown", onKeyDown);
         document.addEventListener("mousedown", onPointerDown);
         return () => {
+            window.removeEventListener("resize", updatePopoverPos);
+            window.removeEventListener("scroll", updatePopoverPos, true);
             window.removeEventListener("keydown", onKeyDown);
             document.removeEventListener("mousedown", onPointerDown);
         };
@@ -185,6 +206,7 @@ export function OrbsNitroBulkBuyer({ mode }: { mode: "header" | "modal" }) {
     return (
         <div ref={wrapperRef} className="vc-autoquest-orbs-header-wrap">
             <button
+                ref={triggerRef}
                 type="button"
                 className={
                     shopState.buying
@@ -214,7 +236,14 @@ export function OrbsNitroBulkBuyer({ mode }: { mode: "header" | "modal" }) {
                 )}
             </button>
             {popoverOpen && (
-                <div className="vc-autoquest-orbs-popover">
+                <div
+                    className="vc-autoquest-orbs-popover"
+                    style={
+                        popoverPos
+                            ? { top: popoverPos.top, left: popoverPos.left, width: popoverPos.width }
+                            : undefined
+                    }
+                >
                     {panelContent}
                 </div>
             )}

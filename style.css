@@ -270,11 +270,10 @@
 }
 
 .vc-autoquest-orbs-popover {
-    position: absolute;
-    top: calc(100% + 8px);
-    right: 0;
+    position: fixed;
+    max-width: calc(100vw - 24px);
     width: 320px;
-    z-index: 1000;
+    z-index: 10000;
 }
 
 .vc-autoquest-orbs-modal-mount {

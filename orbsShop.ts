@@ -5,7 +5,7 @@
  */
 
 import { Logger } from "@utils/Logger";
-import { RestAPI, showToast } from "@webpack/common";
+import { FluxDispatcher, RestAPI, showToast } from "@webpack/common";
 
 const logger = new Logger("AutoQuest:OrbsShop", "#f23f42");
 
@@ -13,6 +13,11 @@ export const ORBS_SHOP_PATH = "/shop";
 export const NITRO_ORBS_SKU_ID = "1298745361602449479";
 export const DEFAULT_NITRO_ORBS_PRICE = 500;
 export const DEFAULT_NITRO_DAYS_PER_UNIT = 1;
+
+const ORDER_PURCHASE_TYPE_ONE_TIME = 1;
+const PAYMENT_GATEWAY_VIRTUAL_CURRENCY = 8;
+const ORDER_STATUS_SIGNED = 2;
+const CONSTRAINT_INSUFFICIENT_ORB_BALANCE = 1000;
 
 export interface OrbsShopState {
     balance: number | null;
@@ -26,24 +31,6 @@ export interface OrbsShopState {
 }
 
 type OrbsStateListener = (state: OrbsShopState) => void;
-
-function createCheckoutUuid(): string {
-    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-        return crypto.randomUUID();
-    }
-    const bytes = new Uint8Array(16);
-    if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
-        crypto.getRandomValues(bytes);
-    } else {
-        for (let i = 0; i < bytes.length; i++) {
-            bytes[i] = Math.floor(Math.random() * 256);
-        }
-    }
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    const hex = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
-    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
 
 function readVirtualCurrencyStoreBalance(): number | null {
     try {
@@ -104,6 +91,78 @@ interface RedeemResult {
     retryAfterSec?: number;
     captcha?: boolean;
     error?: string;
+}
+
+interface OrderConstraint {
+    reason_code?: number;
+    message?: string;
+}
+
+interface OrderPayload {
+    id?: string;
+    revision?: number;
+    status?: number;
+    error?: { code?: number; message?: string };
+    unsatisfied_constraints?: OrderConstraint[];
+    captcha_key?: unknown;
+    captcha_service?: unknown;
+}
+
+function extractOrderError(errOrOrder: unknown): {
+    status?: number;
+    retryAfterSec?: number;
+    captcha?: boolean;
+    message: string;
+} {
+    const obj = errOrOrder as {
+        status?: number;
+        body?: OrderPayload & { message?: string; retry_after?: number };
+        message?: string;
+    } & OrderPayload | undefined;
+
+    const status = obj?.status;
+    const payload = obj?.body ?? obj;
+
+    if (payload?.captcha_key || payload?.captcha_service) {
+        return { status, captcha: true, message: "Captcha required." };
+    }
+
+    const retryAfterSec =
+        typeof (payload as { retry_after?: unknown } | undefined)?.retry_after === "number"
+            ? (payload as { retry_after: number }).retry_after
+            : undefined;
+
+    const constraints = payload?.unsatisfied_constraints;
+    if (Array.isArray(constraints) && constraints.length > 0) {
+        if (constraints.some(c => c?.reason_code === CONSTRAINT_INSUFFICIENT_ORB_BALANCE)) {
+            return { status, retryAfterSec, message: "Insufficient Orb balance." };
+        }
+        const constraintMsg = constraints.find(c => typeof c?.message === "string" && c.message.trim().length > 0)?.message?.trim();
+        if (constraintMsg) {
+            return { status, retryAfterSec, message: constraintMsg };
+        }
+    }
+
+    if (typeof payload?.error?.message === "string" && payload.error.message.trim().length > 0) {
+        return { status, retryAfterSec, message: payload.error.message.trim() };
+    }
+
+    if (typeof (payload as { message?: unknown } | undefined)?.message === "string") {
+        const msg = (payload as { message: string }).message.trim();
+        if (msg.length > 0) {
+            return { status, retryAfterSec, message: msg };
+        }
+    }
+
+    if (typeof obj?.message === "string" && obj.message.trim().length > 0) {
+        return { status, retryAfterSec, message: obj.message.trim() };
+    }
+
+    return {
+        status,
+        retryAfterSec,
+        message: status ? `HTTP ${status}` : "Unknown order error",
+    };
 }
 
 class OrbsShopManager {
@@ -233,44 +292,108 @@ class OrbsShopManager {
         return await this.refreshPromise;
     }
 
-    private async redeemSingleUnit(skuId: string): Promise<RedeemResult> {
+    private async discardOrderQuietly(orderId: string): Promise<void> {
         try {
-            const res = await RestAPI.post({
-                url: `/virtual-currency/skus/${skuId}/redeem`,
-                body: { checkout_session_id: createCheckoutUuid() },
+            await RestAPI.post({
+                url: `/billing/orders/${orderId}/discard`,
+                body: {},
             });
-            const body = res?.body as { captcha_key?: unknown; captcha_service?: unknown } | undefined;
-            if (body?.captcha_key || body?.captcha_service) {
-                return { ok: false, status: res?.status, captcha: true };
+        } catch {
+            // Best-effort cleanup for un-signed draft orders
+        }
+    }
+
+    private async redeemSingleUnit(skuId: string): Promise<RedeemResult> {
+        let draftOrder: OrderPayload | undefined;
+        try {
+            const createRes = await RestAPI.post({
+                url: "/billing/orders",
+                body: {
+                    order_line_items: [
+                        {
+                            sku_id: skuId,
+                            quantity: 1,
+                            purchase_type: ORDER_PURCHASE_TYPE_ONE_TIME,
+                        },
+                    ],
+                    billing_facet: {
+                        payment_gateway: PAYMENT_GATEWAY_VIRTUAL_CURRENCY,
+                    },
+                },
+            });
+
+            draftOrder = createRes?.body as OrderPayload | undefined;
+            if (draftOrder?.captcha_key || draftOrder?.captcha_service) {
+                return { ok: false, status: createRes?.status, captcha: true };
             }
-            return { ok: true, status: res?.status };
-        } catch (err) {
-            const e = err as {
-                status?: number;
-                body?: {
-                    message?: string;
-                    retry_after?: number;
-                    captcha_key?: unknown;
-                    captcha_service?: unknown;
+            if (!draftOrder?.id) {
+                return { ok: false, status: createRes?.status, error: "Invalid order response." };
+            }
+
+            const signBody = draftOrder.revision != null ? { expected_revision: draftOrder.revision } : {};
+            const signRes = await RestAPI.post({
+                url: `/billing/orders/${draftOrder.id}/sign`,
+                body: signBody,
+            });
+
+            const signedOrder = signRes?.body as OrderPayload | undefined;
+            if (signedOrder?.captcha_key || signedOrder?.captcha_service) {
+                return { ok: false, status: signRes?.status, captcha: true };
+            }
+
+            if (signedOrder?.status !== ORDER_STATUS_SIGNED) {
+                const parsed = extractOrderError(signedOrder);
+                await this.discardOrderQuietly(draftOrder.id);
+                return {
+                    ok: false,
+                    status: signRes?.status,
+                    retryAfterSec: parsed.retryAfterSec,
+                    error: parsed.message,
                 };
-                message?: string;
-            } | undefined;
-
-            const status = e?.status;
-            const body = e?.body;
-            if (body?.captcha_key || body?.captcha_service) {
-                return { ok: false, status, captcha: true };
             }
 
-            const retryAfterSec = typeof body?.retry_after === "number" && Number.isFinite(body.retry_after)
-                ? body.retry_after
-                : undefined;
-            const errorMsg =
-                typeof body?.message === "string" && body.message.trim().length > 0
-                    ? body.message.trim()
-                    : e?.message || (status ? `HTTP ${status}` : "Unknown error");
+            // Best-effort entitlements fetch & Flux notification so UI/inventory stays in sync
+            let entitlements: unknown[] = [];
+            try {
+                const entRes = await RestAPI.get({
+                    url: `/billing/orders/${draftOrder.id}/entitlements`,
+                });
+                if (Array.isArray(entRes?.body) && entRes.body.length > 0) {
+                    entitlements = entRes.body;
+                } else if (!this.aborted) {
+                    const okRetry = await this.abortableSleep(400);
+                    if (okRetry) {
+                        const retryRes = await RestAPI.get({
+                            url: `/billing/orders/${draftOrder.id}/entitlements`,
+                        });
+                        if (Array.isArray(retryRes?.body)) {
+                            entitlements = retryRes.body;
+                        }
+                    }
+                }
+            } catch {
+                // Entitlement fetch is non-fatal once the order is signed
+            }
 
-            return { ok: false, status, retryAfterSec, error: errorMsg };
+            FluxDispatcher.dispatch({
+                type: "VIRTUAL_CURRENCY_REDEEM_SUCCESS",
+                skuId,
+                entitlements,
+            });
+
+            return { ok: true, status: signRes?.status };
+        } catch (err) {
+            const parsed = extractOrderError(err);
+            if (draftOrder?.id && !parsed.captcha) {
+                await this.discardOrderQuietly(draftOrder.id);
+            }
+            return {
+                ok: false,
+                status: parsed.status,
+                retryAfterSec: parsed.retryAfterSec,
+                captcha: parsed.captcha,
+                error: parsed.message,
+            };
         }
     }
 
