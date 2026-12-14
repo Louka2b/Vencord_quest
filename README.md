@@ -20,7 +20,7 @@ A **100% standalone** Vencord plugin (zero dependencies on other plugins) based 
 - **Force Quests button at the top of the Quests page (`/quest-home`)**:
   - Displays a **Force Quests** button directly at the top of `/quest-home` to immediately enroll and run all currently available quests (or shows live progress with a **Stop** button while running).
 - **Orbs Shop Nitro Bulk Buyer (`/shop?tab=orbs` & `#itemSkuId=1298745361602449479`)**:
-  - Adds a **Buy Nitro (Orbs)** control with a quantity slider (`1..max` affordable) and **Buy All** button in the Orbs Shop top bar and inside the 3-Day Nitro Credit modal to redeem multiple credits cleanly with progress tracking, rate-limit handling, and a **Stop** button.
+  - Adds a **Buy Nitro (Orbs)** control with a quantity slider (`1..max` affordable) and **Buy All** button in the Orbs Shop top bar and inside the 1-Day Nitro Credit (500 Orbs) modal to redeem multiple credits cleanly with progress tracking, rate-limit handling, and a **Stop** button.
 - **DM-style reward notification**:
   - **Quests** icon in the server list with a white unread pill and red numeric badge (`1`, `2`, ...) as soon as rewards are ready to claim (clicking opens `/quest-home`).
   - Red numeric badge on the **Quests** link in the DM sidebar.

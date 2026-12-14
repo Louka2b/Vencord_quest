@@ -11,8 +11,8 @@ const logger = new Logger("AutoQuest:OrbsShop", "#f23f42");
 
 export const ORBS_SHOP_PATH = "/shop";
 export const NITRO_ORBS_SKU_ID = "1298745361602449479";
-export const DEFAULT_NITRO_ORBS_PRICE = 1400;
-export const DEFAULT_NITRO_DAYS_PER_UNIT = 3;
+export const DEFAULT_NITRO_ORBS_PRICE = 500;
+export const DEFAULT_NITRO_DAYS_PER_UNIT = 1;
 
 export interface OrbsShopState {
     balance: number | null;
@@ -110,7 +110,7 @@ class OrbsShopManager {
     private state: OrbsShopState = {
         balance: null,
         unitPrice: DEFAULT_NITRO_ORBS_PRICE,
-        productName: "3-Day Nitro Credit",
+        productName: "1-Day Nitro Credit",
         loading: false,
         buying: false,
         boughtCount: 0,
@@ -213,7 +213,7 @@ class OrbsShopManager {
                         const detectedName =
                             typeof prodBody?.name === "string" && prodBody.name.trim().length > 0
                                 ? prodBody.name.trim()
-                                : "3-Day Nitro Credit";
+                                : "1-Day Nitro Credit";
                         this.productLoaded = true;
                         this.setState({
                             unitPrice: detectedPrice,
@@ -366,10 +366,11 @@ class OrbsShopManager {
             if (bought > 0 && !hadError) {
                 const days = bought * DEFAULT_NITRO_DAYS_PER_UNIT;
                 const spent = bought * this.state.unitPrice;
+                const dayLabel = `day${days > 1 ? "s" : ""}`;
                 showToast({
                     text: wasAborted
-                        ? `AutoQuest: stopped after buying ${bought} Nitro Credit${bought > 1 ? "s" : ""} (+${days} days).`
-                        : `AutoQuest: bought ${bought} Nitro Credit${bought > 1 ? "s" : ""} (+${days} days) for ${spent.toLocaleString()} Orbs!`,
+                        ? `AutoQuest: stopped after buying ${bought} Nitro Credit${bought > 1 ? "s" : ""} (+${days} ${dayLabel}).`
+                        : `AutoQuest: bought ${bought} Nitro Credit${bought > 1 ? "s" : ""} (+${days} ${dayLabel}) for ${spent.toLocaleString()} Orbs!`,
                     variant: "success",
                 });
             } else if (wasAborted && bought === 0) {

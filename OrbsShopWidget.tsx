@@ -132,7 +132,7 @@ export function OrbsNitroBulkBuyer({ mode }: { mode: "header" | "modal" }) {
 
                     <div className="vc-autoquest-orbs-summary">
                         <span>
-                            Total: <strong>{formatNumber(totalCost)}</strong> Orbs (+{totalDays} days Nitro)
+                            Total: <strong>{formatNumber(totalCost)}</strong> Orbs (+{totalDays} day{totalDays > 1 ? "s" : ""} Nitro)
                         </span>
                         <span>Remaining: {formatNumber(remainingOrbs)} Orbs</span>
                     </div>
