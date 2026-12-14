@@ -20,7 +20,9 @@ const PLUGIN_FILES = [
     "native.ts",
     "types.ts",
     "questRunner.ts",
+    "orbsShop.ts",
     "QuestBadge.tsx",
+    "OrbsShopWidget.tsx",
     "style.css",
 ] as const;
 const DISCORD_BUNDLE_FILES = [

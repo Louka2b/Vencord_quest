@@ -229,7 +229,9 @@ if [ "$SCRIPT_REAL" != "$TARGET_REAL" ]; then
        "$SCRIPT_DIR/native.ts" \
        "$SCRIPT_DIR/types.ts" \
        "$SCRIPT_DIR/questRunner.ts" \
+       "$SCRIPT_DIR/orbsShop.ts" \
        "$SCRIPT_DIR/QuestBadge.tsx" \
+       "$SCRIPT_DIR/OrbsShopWidget.tsx" \
        "$SCRIPT_DIR/style.css" \
        "$TARGET_DIR/"
     echo "Plugin files copied to $TARGET_DIR"

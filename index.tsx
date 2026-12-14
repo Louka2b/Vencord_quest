@@ -13,6 +13,7 @@ import ErrorBoundary from "@components/ErrorBoundary";
 import definePlugin, { OptionType } from "@utils/types";
 import { React, useState } from "@webpack/common";
 
+import { orbsShopManager } from "./orbsShop";
 import {
     type BadgeVisibility,
     QuestHomeActionButton,
@@ -187,6 +188,11 @@ export default definePlugin({
             syncSidebarQuestBadge();
             questRunner.notifyClaimableQuests(getRunnerOptions());
         },
+        VIRTUAL_CURRENCY_BALANCE_UPDATE(data: { balance?: number }) {
+            if (typeof data?.balance === "number") {
+                orbsShopManager.handleBalanceUpdate(data.balance);
+            }
+        },
     },
 
     start() {
@@ -230,6 +236,7 @@ export default definePlugin({
             pollTimer = null;
         }
         questRunner.stop();
+        orbsShopManager.stop();
         if (usingServerListApi) {
             removeServerListElement(ServerListRenderPosition.Above, renderServerListQuestButton);
             usingServerListApi = false;

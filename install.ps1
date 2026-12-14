@@ -334,7 +334,7 @@ $ScriptFull = [System.IO.Path]::GetFullPath($ScriptDir).TrimEnd('\')
 $TargetFull = [System.IO.Path]::GetFullPath($TargetDir).TrimEnd('\')
 
 if ($ScriptFull -ine $TargetFull) {
-    $PluginFiles = @("index.tsx", "native.ts", "types.ts", "questRunner.ts", "QuestBadge.tsx", "style.css")
+    $PluginFiles = @("index.tsx", "native.ts", "types.ts", "questRunner.ts", "orbsShop.ts", "QuestBadge.tsx", "OrbsShopWidget.tsx", "style.css")
     foreach ($File in $PluginFiles) {
         Copy-Item -Force (Join-Path $ScriptDir $File) (Join-Path $TargetDir $File)
     }

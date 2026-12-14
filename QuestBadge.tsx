@@ -18,6 +18,8 @@ import {
 import type { ComponentType } from "react";
 import type { Root } from "react-dom/client";
 
+import { OrbsNitroBulkBuyer } from "./OrbsShopWidget";
+import { NITRO_ORBS_SKU_ID, ORBS_SHOP_PATH } from "./orbsShop";
 import {
     getAvailableRunnableQuests,
     getClaimableQuests,
@@ -31,11 +33,14 @@ export type BadgeVisibility = "unclaimed" | "active" | "always";
 
 const SERVER_MOUNT_ID = "vc-autoquest-server-mount";
 const QUEST_HOME_MOUNT_ID = "vc-autoquest-home-mount";
+const ORBS_SHOP_HEADER_MOUNT_ID = "vc-autoquest-orbs-header-mount";
+const ORBS_SHOP_MODAL_MOUNT_ID = "vc-autoquest-orbs-modal-mount";
 const SIDEBAR_INDICATORS_CLASS = "vc-autoquest-sidebar-indicators";
 const SIDEBAR_DOT_CLASS = "vc-autoquest-sidebar-dot";
 const SIDEBAR_BADGE_CLASS = "vc-autoquest-sidebar-badge";
 
 let sidebarObserver: MutationObserver | null = null;
+let routeListenerAttached = false;
 let unsubscribeRunner: (() => void) | null = null;
 let pendingRaf: number | null = null;
 let serverMountEl: HTMLDivElement | null = null;
@@ -44,6 +49,10 @@ let serverComponent: ComponentType | null = null;
 let questHomeMountEl: HTMLDivElement | null = null;
 let questHomeRoot: Root | null = null;
 let questHomeComponent: ComponentType | null = null;
+let orbsHeaderMountEl: HTMLDivElement | null = null;
+let orbsHeaderRoot: Root | null = null;
+let orbsModalMountEl: HTMLDivElement | null = null;
+let orbsModalRoot: Root | null = null;
 
 function formatProgressPercent(state: QuestProgressState): number {
     return state.secondsNeeded > 0
@@ -197,15 +206,14 @@ function ensureServerListMount() {
     });
 }
 
-function findQuestHomeMountTarget(): { anchor: Element; position: InsertPosition } | null {
-    if (!window.location.pathname.startsWith(QUEST_PAGE)) return null;
-
+function findTopBarBalanceMountTarget(): { anchor: Element; position: InsertPosition } | null {
     // 1. Exact target: immediately to the left of the Orbs balance pill in the top bar
     const balanceEl = Array.from(
         document.querySelectorAll<HTMLElement>(
             '[class*="balanceWidget"], [class*="BalanceWidget"], [class*="orbsBalance"], [class*="OrbsBalance"], [aria-label*="Orbs" i], [aria-label*="Balance" i]'
         )
     ).find(el => {
+        if (el.closest('[id^="vc-autoquest-"]')) return false;
         const rect = el.getBoundingClientRect();
         return rect.width > 0 && rect.height > 0 && rect.top >= 0 && rect.top < 140;
     });
@@ -223,7 +231,7 @@ function findQuestHomeMountTarget(): { anchor: Element; position: InsertPosition
         return { anchor: target, position: "beforebegin" };
     }
 
-    // 2. Fallback: find the horizontal header bar containing the All Quests / Claimed Quests tabs
+    // 2. Fallback: find the horizontal header bar containing visible tabs
     const visibleTab = Array.from(
         document.querySelectorAll<HTMLElement>('[role="tab"], [class*="tabBar"] > *')
     ).find(el => {
@@ -259,6 +267,101 @@ function findQuestHomeMountTarget(): { anchor: Element; position: InsertPosition
         ?? document.querySelector('main header')
         ?? document.querySelector('[class*="headerBar"]');
     return fallback ? { anchor: fallback, position: "beforeend" } : null;
+}
+
+function findQuestHomeMountTarget(): { anchor: Element; position: InsertPosition } | null {
+    if (!window.location.pathname.startsWith(QUEST_PAGE)) return null;
+    return findTopBarBalanceMountTarget();
+}
+
+function isOnOrbsShopPage(): boolean {
+    if (!window.location.pathname.startsWith(ORBS_SHOP_PATH)) return false;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("tab")?.toLowerCase() === "orbs") return true;
+    if (window.location.hash.includes(NITRO_ORBS_SKU_ID)) return true;
+    return Array.from(document.querySelectorAll<HTMLElement>('[role="tab"][aria-selected="true"]'))
+        .some(el => /orbs/i.test(el.textContent ?? ""));
+}
+
+function isNitroOrbsModalOpen(): boolean {
+    return window.location.pathname.startsWith(ORBS_SHOP_PATH)
+        && window.location.hash.includes(NITRO_ORBS_SKU_ID);
+}
+
+function unmountOrbsShopHeader() {
+    orbsHeaderRoot?.unmount();
+    orbsHeaderRoot = null;
+    orbsHeaderMountEl?.remove();
+    orbsHeaderMountEl = null;
+    document.getElementById(ORBS_SHOP_HEADER_MOUNT_ID)?.remove();
+}
+
+function unmountOrbsShopModal() {
+    orbsModalRoot?.unmount();
+    orbsModalRoot = null;
+    orbsModalMountEl?.remove();
+    orbsModalMountEl = null;
+    document.getElementById(ORBS_SHOP_MODAL_MOUNT_ID)?.remove();
+}
+
+function ensureOrbsShopMounts() {
+    // 1. Header mount on /shop?tab=orbs (or when the Nitro Orbs modal is open over /shop)
+    if (!isOnOrbsShopPage()) {
+        if (orbsHeaderMountEl || orbsHeaderRoot) {
+            unmountOrbsShopHeader();
+        }
+    } else if (!orbsHeaderMountEl || !orbsHeaderMountEl.isConnected) {
+        const target = findTopBarBalanceMountTarget();
+        if (target) {
+            unmountOrbsShopHeader();
+            const mount = document.createElement("div");
+            mount.id = ORBS_SHOP_HEADER_MOUNT_ID;
+            mount.className = "vc-autoquest-home-mount vc-autoquest-orbs-header-mount";
+            target.anchor.insertAdjacentElement(target.position, mount);
+
+            const root = createRoot(mount);
+            root.render(
+                <ErrorBoundary noop>
+                    <OrbsNitroBulkBuyer mode="header" />
+                </ErrorBoundary>
+            );
+            orbsHeaderMountEl = mount;
+            orbsHeaderRoot = root;
+        }
+    }
+
+    // 2. Modal mount when #itemSkuId=1298745361602449479 is open
+    if (!isNitroOrbsModalOpen()) {
+        if (orbsModalMountEl || orbsModalRoot) {
+            unmountOrbsShopModal();
+        }
+        return;
+    }
+
+    if (orbsModalMountEl && orbsModalMountEl.isConnected) return;
+
+    const dialogs = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).filter(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.width >= 300 && rect.height >= 200;
+    });
+    const activeDialog = dialogs[dialogs.length - 1];
+    if (!activeDialog) return;
+
+    unmountOrbsShopModal();
+
+    const mount = document.createElement("div");
+    mount.id = ORBS_SHOP_MODAL_MOUNT_ID;
+    mount.className = "vc-autoquest-orbs-modal-mount";
+    activeDialog.insertAdjacentElement("beforeend", mount);
+
+    const root = createRoot(mount);
+    root.render(
+        <ErrorBoundary noop>
+            <OrbsNitroBulkBuyer mode="modal" />
+        </ErrorBoundary>
+    );
+    orbsModalMountEl = mount;
+    orbsModalRoot = root;
 }
 
 function unmountQuestHome() {
@@ -301,6 +404,17 @@ function ensureQuestHomeMount() {
     questHomeRoot = root;
 }
 
+function scheduleUiMountsSync() {
+    if (pendingRaf !== null) return;
+    pendingRaf = requestAnimationFrame(() => {
+        pendingRaf = null;
+        ensureServerListMount();
+        ensureQuestHomeMount();
+        ensureOrbsShopMounts();
+        syncSidebarQuestBadge();
+    });
+}
+
 export function startQuestUiObservers(
     ServerButtonComponent: ComponentType | null,
     QuestHomeComponent?: ComponentType
@@ -309,20 +423,21 @@ export function startQuestUiObservers(
     questHomeComponent = QuestHomeComponent ?? null;
     ensureServerListMount();
     ensureQuestHomeMount();
+    ensureOrbsShopMounts();
     syncSidebarQuestBadge();
+
+    if (!routeListenerAttached) {
+        routeListenerAttached = true;
+        window.addEventListener("hashchange", scheduleUiMountsSync);
+        window.addEventListener("popstate", scheduleUiMountsSync);
+    }
 
     if (sidebarObserver) return;
     unsubscribeRunner = questRunner.subscribe(() => {
         syncSidebarQuestBadge();
     });
     sidebarObserver = new MutationObserver(() => {
-        if (pendingRaf !== null) return;
-        pendingRaf = requestAnimationFrame(() => {
-            pendingRaf = null;
-            ensureServerListMount();
-            ensureQuestHomeMount();
-            syncSidebarQuestBadge();
-        });
+        scheduleUiMountsSync();
     });
     sidebarObserver.observe(document.body, { childList: true, subtree: true });
 }
@@ -331,6 +446,11 @@ export function stopQuestUiObservers() {
     if (pendingRaf !== null) {
         cancelAnimationFrame(pendingRaf);
         pendingRaf = null;
+    }
+    if (routeListenerAttached) {
+        routeListenerAttached = false;
+        window.removeEventListener("hashchange", scheduleUiMountsSync);
+        window.removeEventListener("popstate", scheduleUiMountsSync);
     }
     unsubscribeRunner?.();
     unsubscribeRunner = null;
@@ -342,6 +462,9 @@ export function stopQuestUiObservers() {
 
     unmountQuestHome();
     questHomeComponent = null;
+
+    unmountOrbsShopHeader();
+    unmountOrbsShopModal();
 
     document.querySelectorAll(`.${SIDEBAR_INDICATORS_CLASS}`).forEach(el => el.remove());
 }
