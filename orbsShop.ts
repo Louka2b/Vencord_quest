@@ -87,6 +87,7 @@ function findDiscordOrbPrice(value: unknown, depth = 0): number | null {
 
 interface RedeemResult {
     ok: boolean;
+    orderId?: string;
     status?: number;
     retryAfterSec?: number;
     captcha?: boolean;
@@ -343,7 +344,7 @@ class OrbsShopManager {
 
             if (signedOrder?.status !== ORDER_STATUS_SIGNED) {
                 const parsed = extractOrderError(signedOrder);
-                await this.discardOrderQuietly(draftOrder.id);
+                void this.discardOrderQuietly(draftOrder.id);
                 return {
                     ok: false,
                     status: signRes?.status,
@@ -352,40 +353,11 @@ class OrbsShopManager {
                 };
             }
 
-            // Best-effort entitlements fetch & Flux notification so UI/inventory stays in sync
-            let entitlements: unknown[] = [];
-            try {
-                const entRes = await RestAPI.get({
-                    url: `/billing/orders/${draftOrder.id}/entitlements`,
-                });
-                if (Array.isArray(entRes?.body) && entRes.body.length > 0) {
-                    entitlements = entRes.body;
-                } else if (!this.aborted) {
-                    const okRetry = await this.abortableSleep(400);
-                    if (okRetry) {
-                        const retryRes = await RestAPI.get({
-                            url: `/billing/orders/${draftOrder.id}/entitlements`,
-                        });
-                        if (Array.isArray(retryRes?.body)) {
-                            entitlements = retryRes.body;
-                        }
-                    }
-                }
-            } catch {
-                // Entitlement fetch is non-fatal once the order is signed
-            }
-
-            FluxDispatcher.dispatch({
-                type: "VIRTUAL_CURRENCY_REDEEM_SUCCESS",
-                skuId,
-                entitlements,
-            });
-
-            return { ok: true, status: signRes?.status };
+            return { ok: true, status: signRes?.status, orderId: draftOrder.id };
         } catch (err) {
             const parsed = extractOrderError(err);
             if (draftOrder?.id && !parsed.captcha) {
-                await this.discardOrderQuietly(draftOrder.id);
+                void this.discardOrderQuietly(draftOrder.id);
             }
             return {
                 ok: false,
@@ -428,6 +400,8 @@ class OrbsShopManager {
         });
 
         let bought = 0;
+        let lastOrderId: string | undefined;
+        let adaptiveDelayMs = 0;
 
         try {
             for (let i = 0; i < targetCount; i++) {
@@ -435,10 +409,11 @@ class OrbsShopManager {
 
                 let result = await this.redeemSingleUnit(NITRO_ORBS_SKU_ID);
 
-                if (!result.ok && result.status === 429 && !this.aborted) {
-                    const waitSec = Math.min(15, Math.max(1, Math.ceil(result.retryAfterSec ?? 3)));
-                    logger.warn(`Rate limited redeeming Nitro Credit (unit ${i + 1}/${targetCount}), waiting ${waitSec}s...`);
-                    const okSleep = await this.abortableSleep(waitSec * 1000);
+                for (let attempt = 0; attempt < 3 && !result.ok && result.status === 429 && !this.aborted; attempt++) {
+                    const waitMs = Math.min(15_000, Math.max(500, Math.ceil((result.retryAfterSec ?? 1.5) * 1000)));
+                    adaptiveDelayMs = Math.min(1000, adaptiveDelayMs + 250);
+                    logger.warn(`Rate limited redeeming Nitro Credit (unit ${i + 1}/${targetCount}, attempt ${attempt + 1}/3), waiting ${waitMs}ms...`);
+                    const okSleep = await this.abortableSleep(waitMs);
                     if (!okSleep || this.aborted) break;
                     result = await this.redeemSingleUnit(NITRO_ORBS_SKU_ID);
                 }
@@ -464,6 +439,9 @@ class OrbsShopManager {
                 }
 
                 bought++;
+                if (result.orderId) {
+                    lastOrderId = result.orderId;
+                }
                 const nextBalance = this.state.balance !== null
                     ? Math.max(0, this.state.balance - this.state.unitPrice)
                     : null;
@@ -472,13 +450,38 @@ class OrbsShopManager {
                     balance: nextBalance,
                 });
 
-                if (i < targetCount - 1 && !this.aborted) {
-                    const delayMs = 1000 + Math.floor(Math.random() * 500);
-                    const okSleep = await this.abortableSleep(delayMs);
+                if (i < targetCount - 1 && adaptiveDelayMs > 0 && !this.aborted) {
+                    const okSleep = await this.abortableSleep(adaptiveDelayMs);
                     if (!okSleep) break;
                 }
             }
         } finally {
+            if (bought > 0) {
+                if (lastOrderId) {
+                    void RestAPI.get({ url: `/billing/orders/${lastOrderId}/entitlements` })
+                        .then(entRes => {
+                            FluxDispatcher.dispatch({
+                                type: "VIRTUAL_CURRENCY_REDEEM_SUCCESS",
+                                skuId: NITRO_ORBS_SKU_ID,
+                                entitlements: Array.isArray(entRes?.body) ? entRes.body : [],
+                            });
+                        })
+                        .catch(() => {
+                            FluxDispatcher.dispatch({
+                                type: "VIRTUAL_CURRENCY_REDEEM_SUCCESS",
+                                skuId: NITRO_ORBS_SKU_ID,
+                                entitlements: [],
+                            });
+                        });
+                } else {
+                    FluxDispatcher.dispatch({
+                        type: "VIRTUAL_CURRENCY_REDEEM_SUCCESS",
+                        skuId: NITRO_ORBS_SKU_ID,
+                        entitlements: [],
+                    });
+                }
+            }
+
             await this.fetchAuthoritativeBalance();
             const wasAborted = this.aborted;
             const hadError = this.state.lastError !== null;
