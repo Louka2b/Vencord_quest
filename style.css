@@ -370,7 +370,25 @@
 .vc-autoquest-orbs-slider-row {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
+}
+
+.vc-autoquest-orbs-slider-label {
+    min-width: 38px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text-muted, #b5bac1);
+    flex-shrink: 0;
+}
+
+.vc-autoquest-orbs-speed-val {
+    min-width: 66px;
+    text-align: right;
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--header-primary, #ffffff);
+    flex-shrink: 0;
 }
 
 .vc-autoquest-orbs-slider {

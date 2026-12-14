@@ -13,6 +13,8 @@ export const ORBS_SHOP_PATH = "/shop";
 export const NITRO_ORBS_SKU_ID = "1298745361602449479";
 export const DEFAULT_NITRO_ORBS_PRICE = 500;
 export const DEFAULT_NITRO_DAYS_PER_UNIT = 1;
+export const MAX_BUY_DELAY_MS = 2000;
+const BUY_DELAY_STORAGE_KEY = "vc-autoquest-orbs-delay-ms";
 
 const ORDER_PURCHASE_TYPE_ONE_TIME = 1;
 const PAYMENT_GATEWAY_VIRTUAL_CURRENCY = 8;
@@ -23,6 +25,7 @@ export interface OrbsShopState {
     balance: number | null;
     unitPrice: number;
     productName: string;
+    buyDelayMs: number;
     loading: boolean;
     buying: boolean;
     boughtCount: number;
@@ -31,6 +34,18 @@ export interface OrbsShopState {
 }
 
 type OrbsStateListener = (state: OrbsShopState) => void;
+
+function readInitialBuyDelayMs(): number {
+    try {
+        const raw = window.localStorage?.getItem(BUY_DELAY_STORAGE_KEY);
+        if (raw == null) return 0;
+        const parsed = Number(raw);
+        if (!Number.isFinite(parsed)) return 0;
+        return Math.max(0, Math.min(MAX_BUY_DELAY_MS, Math.round(parsed / 100) * 100));
+    } catch {
+        return 0;
+    }
+}
 
 function readVirtualCurrencyStoreBalance(): number | null {
     try {
@@ -171,6 +186,7 @@ class OrbsShopManager {
         balance: null,
         unitPrice: DEFAULT_NITRO_ORBS_PRICE,
         productName: "1-Day Nitro Credit",
+        buyDelayMs: readInitialBuyDelayMs(),
         loading: false,
         buying: false,
         boughtCount: 0,
@@ -210,6 +226,17 @@ class OrbsShopManager {
     public handleBalanceUpdate(balance: number) {
         if (!Number.isFinite(balance) || balance < 0) return;
         this.setState({ balance: Math.floor(balance) });
+    }
+
+    public setBuyDelayMs(delayMs: number) {
+        if (!Number.isFinite(delayMs)) return;
+        const normalized = Math.max(0, Math.min(MAX_BUY_DELAY_MS, Math.round(delayMs / 100) * 100));
+        try {
+            window.localStorage?.setItem(BUY_DELAY_STORAGE_KEY, String(normalized));
+        } catch {
+            // Ignore localStorage quota/privacy errors
+        }
+        this.setState({ buyDelayMs: normalized });
     }
 
     public getMaxAffordable(): number {
@@ -450,8 +477,9 @@ class OrbsShopManager {
                     balance: nextBalance,
                 });
 
-                if (i < targetCount - 1 && adaptiveDelayMs > 0 && !this.aborted) {
-                    const okSleep = await this.abortableSleep(adaptiveDelayMs);
+                const effectiveDelayMs = Math.max(this.state.buyDelayMs, adaptiveDelayMs);
+                if (i < targetCount - 1 && effectiveDelayMs > 0 && !this.aborted) {
+                    const okSleep = await this.abortableSleep(effectiveDelayMs);
                     if (!okSleep) break;
                 }
             }

@@ -8,12 +8,19 @@ import { React, useEffect, useRef, useState } from "@webpack/common";
 
 import {
     DEFAULT_NITRO_DAYS_PER_UNIT,
+    MAX_BUY_DELAY_MS,
     type OrbsShopState,
     orbsShopManager,
 } from "./orbsShop";
 
 function formatNumber(n: number): string {
     return n.toLocaleString("en-US");
+}
+
+function formatSpeedLabel(delayMs: number): string {
+    if (delayMs <= 0) return "Max (0ms)";
+    if (delayMs < 1000) return `${delayMs}ms`;
+    return `${(delayMs / 1000).toFixed(1)}s`;
 }
 
 export function OrbsNitroBulkBuyer({ mode }: { mode: "header" | "modal" }) {
@@ -62,7 +69,7 @@ export function OrbsNitroBulkBuyer({ mode }: { mode: "header" | "modal" }) {
             const rect = btn.getBoundingClientRect();
             const panelWidth = Math.min(320, Math.max(240, window.innerWidth - 24));
             const left = Math.max(12, Math.min(window.innerWidth - panelWidth - 12, rect.right - panelWidth));
-            const top = Math.max(12, Math.min(window.innerHeight - 220, rect.bottom + 8));
+            const top = Math.max(12, Math.min(window.innerHeight - 260, rect.bottom + 8));
             setPopoverPos({ top: Math.round(top), left: Math.round(left), width: Math.round(panelWidth) });
         };
 
@@ -127,6 +134,7 @@ export function OrbsNitroBulkBuyer({ mode }: { mode: "header" | "modal" }) {
             {maxAffordable >= 1 ? (
                 <>
                     <div className="vc-autoquest-orbs-slider-row">
+                        <span className="vc-autoquest-orbs-slider-label">Qty</span>
                         <input
                             type="range"
                             className="vc-autoquest-orbs-slider"
@@ -149,6 +157,23 @@ export function OrbsNitroBulkBuyer({ mode }: { mode: "header" | "modal" }) {
                         >
                             Max
                         </button>
+                    </div>
+
+                    <div className="vc-autoquest-orbs-slider-row">
+                        <span className="vc-autoquest-orbs-slider-label">Speed</span>
+                        <input
+                            type="range"
+                            className="vc-autoquest-orbs-slider"
+                            aria-label="Purchase speed"
+                            min={0}
+                            max={MAX_BUY_DELAY_MS}
+                            step={100}
+                            value={MAX_BUY_DELAY_MS - shopState.buyDelayMs}
+                            onChange={e => orbsShopManager.setBuyDelayMs(MAX_BUY_DELAY_MS - Number(e.target.value))}
+                        />
+                        <span className="vc-autoquest-orbs-speed-val">
+                            {formatSpeedLabel(shopState.buyDelayMs)}
+                        </span>
                     </div>
 
                     <div className="vc-autoquest-orbs-summary">
