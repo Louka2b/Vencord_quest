@@ -35,6 +35,18 @@ const DISCORD_BUNDLE_FILES = [
     "renderer.css",
     "renderer.css.map",
 ] as const;
+const VESKTOP_BUNDLE_FILES = [
+    "vencordDesktopMain.js",
+    "vencordDesktopMain.js.LEGAL.txt",
+    "vencordDesktopMain.js.map",
+    "vencordDesktopPreload.js",
+    "vencordDesktopPreload.js.map",
+    "vencordDesktopRenderer.js",
+    "vencordDesktopRenderer.js.LEGAL.txt",
+    "vencordDesktopRenderer.js.map",
+    "vencordDesktopRenderer.css",
+    "vencordDesktopRenderer.css.map",
+] as const;
 const VERSION_FILE = ".autoquest-version";
 let updateInProgress = false;
 
@@ -303,12 +315,19 @@ function buildAugmentedEnv(): NodeJS.ProcessEnv {
         extraPaths.push(join(home, "scoop", "shims"));
     } else {
         extraPaths.push(
+            "/home/linuxbrew/.linuxbrew/bin",
+            "/home/linuxbrew/.linuxbrew/sbin",
+            join(home, ".linuxbrew", "bin"),
             "/opt/homebrew/bin",
             "/usr/local/bin",
             join(home, ".local", "share", "pnpm"),
             join(home, ".volta", "bin"),
+            join(home, ".local", "share", "fnm", "aliases", "default", "bin"),
+            join(home, ".local", "share", "mise", "shims"),
+            join(home, ".asdf", "shims"),
             join(home, ".bun", "bin"),
             join(home, ".npm-global", "bin"),
+            join(home, ".local", "bin"),
             "/usr/bin",
             "/bin",
         );
@@ -316,7 +335,16 @@ function buildAugmentedEnv(): NodeJS.ProcessEnv {
         const nvmDir = join(home, ".nvm", "versions", "node");
         if (existsSync(nvmDir)) {
             try {
-                const versions = readdirSync(nvmDir).sort().reverse();
+                const parseSemver = (v: string) =>
+                    v.replace(/^v/, "").split(".").map(part => Number.parseInt(part, 10) || 0);
+                const versions = readdirSync(nvmDir).sort((a, b) => {
+                    const pa = parseSemver(a);
+                    const pb = parseSemver(b);
+                    for (let i = 0; i < 3; i++) {
+                        if ((pb[i] ?? 0) !== (pa[i] ?? 0)) return (pb[i] ?? 0) - (pa[i] ?? 0);
+                    }
+                    return 0;
+                });
                 if (versions[0]) {
                     extraPaths.unshift(join(nvmDir, versions[0], "bin"));
                 }
@@ -336,10 +364,58 @@ function buildAugmentedEnv(): NodeJS.ProcessEnv {
     return env;
 }
 
+function getVesktopConfigDirs(): string[] {
+    const home = homedir();
+    const candidates: string[] = [];
+
+    if (process.env.VENCORD_USER_DATA_DIR) {
+        candidates.push(process.env.VENCORD_USER_DATA_DIR);
+    }
+
+    if (process.platform === "darwin") {
+        candidates.push(join(home, "Library", "Application Support", "vesktop"));
+    } else if (process.platform === "linux") {
+        const xdgConfig = process.env.XDG_CONFIG_HOME || join(home, ".config");
+        candidates.push(
+            join(xdgConfig, "vesktop"),
+            join(home, ".config", "vesktop"),
+            join(home, ".var", "app", "dev.vencord.Vesktop", "config", "vesktop"),
+            join(home, "snap", "vesktop", "current", ".config", "vesktop"),
+        );
+    } else if (process.platform === "win32") {
+        if (process.env.APPDATA) {
+            candidates.push(join(process.env.APPDATA, "vesktop"));
+        }
+    }
+
+    return Array.from(new Set(candidates)).filter(dir => existsSync(dir));
+}
+
+function getVesktopCustomVencordDirs(): string[] {
+    const dirs: string[] = [];
+    for (const configDir of getVesktopConfigDirs()) {
+        const statePath = join(configDir, "state.json");
+        if (!existsSync(statePath)) continue;
+        try {
+            const raw = readFileSync(statePath, "utf8").replace(/^\uFEFF/, "");
+            const parsed = JSON.parse(raw) as { vencordDir?: unknown };
+            if (typeof parsed?.vencordDir === "string" && parsed.vencordDir.trim() !== "" && existsSync(parsed.vencordDir)) {
+                dirs.push(parsed.vencordDir);
+            }
+        } catch {
+            // Ignore malformed or unreadable Vesktop state files
+        }
+    }
+    return Array.from(new Set(dirs));
+}
+
 function findVencordSourceDir(): string | null {
     const home = homedir();
     const candidates: string[] = [];
     if (process.env.VENCORD_DIR) candidates.push(process.env.VENCORD_DIR);
+    for (const customDir of getVesktopCustomVencordDirs()) {
+        candidates.push(dirname(customDir));
+    }
     candidates.push(
         join(home, "Vencord"),
         join(home, "vencord"),
@@ -384,6 +460,53 @@ function getDiscordVencordDistDirs(): string[] {
             join(home, ".var", "app", "com.discordapp.DiscordCanary", "config", "Vencord", "dist"),
             join(home, "snap", "discord", "current", ".config", "Vencord", "dist"),
         );
+
+        const scanLinuxAsar = (asarPath: string) => {
+            if (!existsSync(asarPath)) return;
+            try {
+                const content = readFileSync(asarPath, "utf8");
+                const match = content.match(/require\("([^"\r\n]+patcher\.js)"\)/);
+                if (match?.[1]) {
+                    candidates.push(dirname(match[1]));
+                }
+            } catch {
+                // Ignore unreadable asar files
+            }
+        };
+
+        for (const flatpakRoot of [
+            join(home, ".local", "share", "flatpak", "app"),
+            "/var/lib/flatpak/app",
+        ]) {
+            for (const appId of [
+                "com.discordapp.Discord",
+                "com.discordapp.DiscordPTB",
+                "com.discordapp.DiscordCanary",
+            ]) {
+                const filesDir = join(flatpakRoot, appId, "current", "active", "files");
+                if (!existsSync(filesDir)) continue;
+                try {
+                    for (const sub of readdirSync(filesDir)) {
+                        scanLinuxAsar(join(filesDir, sub, "resources", "app.asar"));
+                    }
+                } catch {
+                    // Ignore unreadable Flatpak app directories
+                }
+            }
+        }
+
+        for (const baseDir of ["/opt", "/usr/share", "/usr/lib64", "/usr/lib"]) {
+            if (!existsSync(baseDir)) continue;
+            try {
+                for (const entry of readdirSync(baseDir)) {
+                    if (/^discord/i.test(entry)) {
+                        scanLinuxAsar(join(baseDir, entry, "resources", "app.asar"));
+                    }
+                }
+            } catch {
+                // Ignore unreadable Linux system directories
+            }
+        }
     } else if (process.platform === "win32") {
         if (process.env.APPDATA) {
             candidates.push(join(process.env.APPDATA, "Vencord", "dist"));
@@ -510,9 +633,15 @@ export async function checkAndUpdatePlugin(
             ? commitData.commit.message.split("\n")[0].slice(0, 120)
             : undefined;
 
+        const inFlatpak = Boolean(process.env.FLATPAK_ID) || existsSync("/.flatpak-info");
         const vencordDir = findVencordSourceDir();
         if (!vencordDir) {
-            return { status: "error", error: "Vencord source folder not found (expected ~/Vencord)." };
+            return {
+                status: "error",
+                error: inFlatpak
+                    ? "Running inside a Flatpak sandbox. Update from your host terminal using ./install.sh --vesktop (or ./install.sh for Discord)."
+                    : "Vencord source folder not found (expected ~/Vencord).",
+            };
         }
 
         const pluginDir = join(vencordDir, "src", "userplugins", "autoQuest");
@@ -587,9 +716,12 @@ export async function checkAndUpdatePlugin(
                     writeFileSync(join(pluginDir, file), prevContent, "utf8");
                 }
             }
+            const errMsg = buildErr instanceof Error ? buildErr.message : String(buildErr);
             return {
                 status: "error",
-                error: buildErr instanceof Error ? buildErr.message : String(buildErr),
+                error: inFlatpak && /Could not run pnpm/i.test(errMsg)
+                    ? `${errMsg} (Flatpak sandbox cannot access host pnpm — run ./install.sh --vesktop or ./install.sh from your host terminal to update.)`
+                    : errMsg,
             };
         }
 
@@ -599,6 +731,16 @@ export async function checkAndUpdatePlugin(
             for (const bundleFile of DISCORD_BUNDLE_FILES) {
                 const src = join(builtDist, bundleFile);
                 const dst = join(distDir, bundleFile);
+                if (existsSync(src) && resolve(src) !== resolve(dst)) {
+                    copyFileSync(src, dst);
+                }
+            }
+        }
+        for (const vesktopDistDir of getVesktopCustomVencordDirs()) {
+            if (resolve(vesktopDistDir) === resolve(builtDist)) continue;
+            for (const bundleFile of VESKTOP_BUNDLE_FILES) {
+                const src = join(builtDist, bundleFile);
+                const dst = join(vesktopDistDir, bundleFile);
                 if (existsSync(src) && resolve(src) !== resolve(dst)) {
                     copyFileSync(src, dst);
                 }

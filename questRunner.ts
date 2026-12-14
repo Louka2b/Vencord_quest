@@ -208,8 +208,7 @@ export function hasOrbsReward(quest: Quest): boolean {
 
 function isTaskRunnableNow(task: SupportedTaskName, completeStreamQuests: boolean): boolean {
     const isApp = typeof (window as unknown as { DiscordNative?: unknown }).DiscordNative !== "undefined";
-    if (task === "STREAM_ON_DESKTOP" && !completeStreamQuests) return false;
-    if ((task === "PLAY_ON_DESKTOP" || task === "PLAY_ON_DESKTOP_V2" || task === "STREAM_ON_DESKTOP") && !isApp) return false;
+    if (task === "STREAM_ON_DESKTOP" && (!completeStreamQuests || !isApp)) return false;
     if (
         task === "ACHIEVEMENT_IN_ACTIVITY"
         && !(AutoQuestNative?.authorizeActivityAchievement && AutoQuestNative?.submitActivityAchievementProgress)
@@ -777,6 +776,58 @@ class QuestRunner {
         }
     }
 
+    private async completePlayOnDesktopViaHeartbeat(
+        quest: Quest,
+        taskName: "PLAY_ON_DESKTOP" | "PLAY_ON_DESKTOP_V2",
+        applicationId: string,
+        initialSecondsDone: number,
+        secondsNeeded: number
+    ): Promise<boolean> {
+        const questName = quest.config.messages.questName;
+        let secondsDone = initialSecondsDone;
+
+        logger.info(`Completing ${taskName} quest "${questName}" via direct API heartbeat (DiscordNative unavailable, ~${Math.ceil((secondsNeeded - initialSecondsDone) / 60)} min left).`);
+
+        while (!this.aborted) {
+            const res = await RestAPI.post({
+                url: `/quests/${quest.id}/heartbeat`,
+                body: { application_id: applicationId, terminal: false },
+            });
+
+            const progress = quest.config.configVersion === 1
+                ? (res.body?.stream_progress_seconds ?? secondsDone)
+                : Math.floor(res.body?.progress?.[taskName]?.value ?? secondsDone);
+            secondsDone = progress;
+
+            this.setState({
+                questId: quest.id,
+                questName,
+                taskName,
+                secondsDone: progress,
+                secondsNeeded,
+            });
+
+            if (progress >= secondsNeeded || res.body?.completed_at != null) {
+                try {
+                    await RestAPI.post({
+                        url: `/quests/${quest.id}/heartbeat`,
+                        body: { application_id: applicationId, terminal: true },
+                    });
+                } catch {
+                    // Ignore terminal heartbeat errors if the quest is already marked completed
+                }
+                break;
+            }
+
+            const ok = await this.abortableSleep(20 * 1000);
+            if (!ok) return false;
+        }
+
+        if (this.aborted) return false;
+        logger.info(`${taskName} quest "${questName}" completed!`);
+        return true;
+    }
+
     private async completePlayOnDesktopQuest(
         quest: Quest,
         taskName: "PLAY_ON_DESKTOP" | "PLAY_ON_DESKTOP_V2",
@@ -786,6 +837,17 @@ class QuestRunner {
     ): Promise<boolean> {
         const questName = quest.config.messages.questName;
         if (initialSecondsDone >= secondsNeeded) return true;
+
+        const hasDiscordNative = typeof (window as unknown as { DiscordNative?: unknown }).DiscordNative !== "undefined";
+        if (!hasDiscordNative) {
+            return await this.completePlayOnDesktopViaHeartbeat(
+                quest,
+                taskName,
+                applicationId,
+                initialSecondsDone,
+                secondsNeeded
+            );
+        }
 
         const pid = Math.floor(Math.random() * 30000) + 1000;
         const res = await RestAPI.get({ url: `/applications/public?application_ids=${applicationId}` });
@@ -1121,10 +1183,12 @@ function secondsDoneOrZero(val: number): number {
 export const questRunner = new QuestRunner();
 
 export async function runAutoQuestUpdateCheck(manual: boolean): Promise<void> {
+    const clientName = typeof IS_VESKTOP !== "undefined" && IS_VESKTOP ? "Vesktop" : "Discord";
+
     if (!AutoQuestNative?.checkAndUpdatePlugin) {
         if (manual) {
             showToast({
-                text: "AutoQuest: native updater unavailable (restart Discord completely).",
+                text: `AutoQuest: native updater unavailable (restart ${clientName} completely).`,
                 variant: "critical",
             });
         }
@@ -1143,14 +1207,14 @@ export async function runAutoQuestUpdateCheck(manual: boolean): Promise<void> {
         if (res.status === "updated") {
             const shortSha = res.latestSha ? res.latestSha.slice(0, 7) : "latest";
             const summary = res.message ? ` (${res.message})` : "";
-            logger.info(`AutoQuest updated to ${shortSha}${summary}. Restart Discord to apply.`);
+            logger.info(`AutoQuest updated to ${shortSha}${summary}. Restart ${clientName} to apply.`);
             showNotification({
                 title: "AutoQuest Updated!",
-                body: `Updated to ${shortSha}${summary}. Fully quit and relaunch Discord to apply.`,
+                body: `Updated to ${shortSha}${summary}. Fully quit and relaunch ${clientName} to apply.`,
                 dismissOnClick: true,
             });
             showToast({
-                text: `AutoQuest updated (${shortSha})! Quit & relaunch Discord to apply.`,
+                text: `AutoQuest updated (${shortSha})! Quit & relaunch ${clientName} to apply.`,
                 variant: "success",
             });
         } else if (res.status === "up_to_date") {

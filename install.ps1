@@ -1,8 +1,92 @@
-﻿param(
-    [string]$VencordDir = ""
+[CmdletBinding(PositionalBinding = $false)]
+param(
+    [string]$VencordDir = "",
+    [string]$VesktopDir = "",
+    [switch]$Vesktop,
+    [switch]$Discord,
+    [switch]$All,
+    [switch]$Help,
+    [Parameter(ValueFromRemainingArguments = $true)][string[]]$ExtraArgs
 )
 
 $ErrorActionPreference = "Stop"
+
+function Show-Usage {
+    Write-Host "Usage: install.ps1 [options]"
+    Write-Host ""
+    Write-Host "Options:"
+    Write-Host "  --vesktop / -Vesktop         Configure Vesktop to load this Vencord + AutoQuest build"
+    Write-Host "  --discord / -Discord         Deploy to official Discord Desktop (default when no target flag is set)"
+    Write-Host "  --all / -All                 Deploy to both Discord Desktop and Vesktop"
+    Write-Host "  --vencord-dir <path>         Override Vencord source directory (or set VENCORD_DIR)"
+    Write-Host "  --vesktop-dir <path>         Override Vesktop config directory (or set VESKTOP_DIR)"
+    Write-Host "  --help / -Help               Show this help message"
+}
+
+if ($ExtraArgs) {
+    for ($i = 0; $i -lt $ExtraArgs.Count; $i++) {
+        $Arg = $ExtraArgs[$i]
+        if ([string]::IsNullOrWhiteSpace($Arg)) { continue }
+
+        if ($Arg -eq "--vesktop" -or $Arg -eq "-vesktop") {
+            $Vesktop = $true
+        } elseif ($Arg -eq "--discord" -or $Arg -eq "-discord") {
+            $Discord = $true
+        } elseif ($Arg -eq "--all" -or $Arg -eq "-all") {
+            $All = $true
+        } elseif ($Arg -eq "--help" -or $Arg -eq "-h" -or $Arg -eq "/?") {
+            $Help = $true
+        } elseif ($Arg -eq "--vencord-dir") {
+            if ($i + 1 -ge $ExtraArgs.Count -or [string]::IsNullOrWhiteSpace($ExtraArgs[$i + 1])) {
+                Write-Host "Error: --vencord-dir requires a path argument." -ForegroundColor Red
+                exit 1
+            }
+            $i++
+            $VencordDir = $ExtraArgs[$i]
+        } elseif ($Arg -like "--vencord-dir=*") {
+            $VencordDir = $Arg.Substring("--vencord-dir=".Length)
+            if ([string]::IsNullOrWhiteSpace($VencordDir)) {
+                Write-Host "Error: --vencord-dir requires a non-empty path." -ForegroundColor Red
+                exit 1
+            }
+        } elseif ($Arg -eq "--vesktop-dir") {
+            if ($i + 1 -ge $ExtraArgs.Count -or [string]::IsNullOrWhiteSpace($ExtraArgs[$i + 1])) {
+                Write-Host "Error: --vesktop-dir requires a path argument." -ForegroundColor Red
+                exit 1
+            }
+            $i++
+            $VesktopDir = $ExtraArgs[$i]
+        } elseif ($Arg -like "--vesktop-dir=*") {
+            $VesktopDir = $Arg.Substring("--vesktop-dir=".Length)
+            if ([string]::IsNullOrWhiteSpace($VesktopDir)) {
+                Write-Host "Error: --vesktop-dir requires a non-empty path." -ForegroundColor Red
+                exit 1
+            }
+        } elseif ($Arg.StartsWith("-")) {
+            Write-Host "Error: Unknown option '$Arg'." -ForegroundColor Red
+            Show-Usage
+            exit 1
+        } elseif (-not $VencordDir) {
+            # Backwards-compatible positional VencordDir argument
+            $VencordDir = $Arg
+        } else {
+            Write-Host "Error: Unexpected argument '$Arg'." -ForegroundColor Red
+            Show-Usage
+            exit 1
+        }
+    }
+}
+
+if ($Help) {
+    Show-Usage
+    exit 0
+}
+
+$TargetDiscord = [bool]$Discord -or [bool]$All
+$TargetVesktop = [bool]$Vesktop -or [bool]$All
+if (-not $TargetDiscord -and -not $TargetVesktop) {
+    $TargetDiscord = $true
+}
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
@@ -101,6 +185,15 @@ function Stop-DiscordProcesses {
     }
 }
 
+function Stop-VesktopProcesses {
+    $Running = Get-Process -Name "Vesktop" -ErrorAction SilentlyContinue
+    if ($Running) {
+        Write-Host "Closing running Vesktop process(es) before updating state.json..."
+        $Running | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 2
+    }
+}
+
 function Get-DiscordVencordDistDirs {
     $Result = New-Object System.Collections.Generic.List[string]
 
@@ -135,6 +228,60 @@ function Get-DiscordVencordDistDirs {
                     # Ignore unreadable asar files
                 }
             }
+        }
+    }
+
+    return $Result
+}
+
+function Get-VesktopDataDirs {
+    param([string]$OverrideDir)
+
+    $Result = New-Object System.Collections.Generic.List[string]
+    $Explicit = if ($OverrideDir) {
+        $OverrideDir
+    } elseif ($env:VESKTOP_DIR) {
+        $env:VESKTOP_DIR
+    } elseif ($env:VENCORD_USER_DATA_DIR) {
+        $env:VENCORD_USER_DATA_DIR
+    } else {
+        ""
+    }
+
+    if ($Explicit) {
+        New-Item -ItemType Directory -Force -Path $Explicit | Out-Null
+        $Result.Add($Explicit)
+        return $Result
+    }
+
+    $CandidateDirs = New-Object System.Collections.Generic.List[string]
+    if ($env:APPDATA) {
+        $CandidateDirs.Add((Join-Path $env:APPDATA "vesktop"))
+    }
+    if ($env:LOCALAPPDATA) {
+        $CandidateDirs.Add((Join-Path $env:LOCALAPPDATA "Programs\vesktop\Data"))
+        $CandidateDirs.Add((Join-Path $env:LOCALAPPDATA "vesktop\Data"))
+    }
+    $CandidateDirs.Add((Join-Path $HOME "scoop\persist\vesktop\Data"))
+
+    foreach ($Dir in $CandidateDirs) {
+        if ($Dir -and (Test-Path $Dir) -and (-not $Result.Contains($Dir))) {
+            $Result.Add($Dir)
+        }
+    }
+
+    if ($Result.Count -eq 0 -and $env:APPDATA) {
+        $ExeCandidates = @(
+            $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "Programs\vesktop\Vesktop.exe" }),
+            $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA "vesktop\Vesktop.exe" }),
+            $(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles "Vesktop\Vesktop.exe" }),
+            (Join-Path $HOME "scoop\apps\vesktop\current\Vesktop.exe")
+        )
+        $HasExe = $ExeCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+        if ($HasExe) {
+            $DefaultVesktopDir = Join-Path $env:APPDATA "vesktop"
+            New-Item -ItemType Directory -Force -Path $DefaultVesktopDir | Out-Null
+            $Result.Add($DefaultVesktopDir)
         }
     }
 
@@ -221,58 +368,128 @@ try {
     Pop-Location
 }
 
-Stop-DiscordProcesses
-
 $BuiltDistFull = [System.IO.Path]::GetFullPath((Join-Path $VencordDir "dist")).TrimEnd('\')
-$DistDirs = Get-DiscordVencordDistDirs
-$Deployed = $false
 
-$BundleFiles = @(
-    "patcher.js",
-    "patcher.js.LEGAL.txt",
-    "patcher.js.map",
-    "preload.js",
-    "preload.js.map",
-    "renderer.js",
-    "renderer.js.LEGAL.txt",
-    "renderer.js.map",
-    "renderer.css",
-    "renderer.css.map"
-)
+if ($TargetDiscord) {
+    Stop-DiscordProcesses
 
-foreach ($DistDir in $DistDirs) {
-    $DistFull = [System.IO.Path]::GetFullPath($DistDir).TrimEnd('\')
-    if ($DistFull -ieq $BuiltDistFull) {
-        Write-Host "Discord Desktop already uses dev bundle at $DistDir"
+    $DistDirs = Get-DiscordVencordDistDirs
+    $Deployed = $false
+
+    $BundleFiles = @(
+        "patcher.js",
+        "patcher.js.LEGAL.txt",
+        "patcher.js.map",
+        "preload.js",
+        "preload.js.map",
+        "renderer.js",
+        "renderer.js.LEGAL.txt",
+        "renderer.js.map",
+        "renderer.css",
+        "renderer.css.map"
+    )
+
+    foreach ($DistDir in $DistDirs) {
+        $DistFull = [System.IO.Path]::GetFullPath($DistDir).TrimEnd('\')
+        if ($DistFull -ieq $BuiltDistFull) {
+            Write-Host "Discord Desktop already uses dev bundle at $DistDir"
+            $Deployed = $true
+            continue
+        }
+
+        foreach ($File in $BundleFiles) {
+            $SrcFile = Join-Path $VencordDir "dist\$File"
+            if (Test-Path $SrcFile) {
+                Copy-Item -Force $SrcFile (Join-Path $DistDir $File)
+            }
+        }
+        Write-Host "Updated Discord Desktop bundle in $DistDir"
         $Deployed = $true
-        continue
     }
 
-    foreach ($File in $BundleFiles) {
-        $SrcFile = Join-Path $VencordDir "dist\$File"
-        if (Test-Path $SrcFile) {
-            Copy-Item -Force $SrcFile (Join-Path $DistDir $File)
+    if (-not $Deployed) {
+        $DefaultDist = if ($env:APPDATA) { Join-Path $env:APPDATA "Vencord\dist" } else { "Vencord\dist" }
+        Write-Host "No existing Vencord-injected Discord Desktop dist folder found (checked '$DefaultDist' and Discord app.asar)."
+        $Answer = Read-Host "Run Vencord installer now to inject into Discord Desktop? [Y/n]"
+        if ([string]::IsNullOrWhiteSpace($Answer) -or $Answer -match "^[Yy]") {
+            Push-Location $VencordDir
+            try {
+                Invoke-Pnpm inject
+            } finally {
+                Pop-Location
+            }
+        } else {
+            Write-Host "Skipped injection. Run 'pnpm inject' inside '$VencordDir' when ready."
         }
     }
-    Write-Host "Updated Discord Desktop bundle in $DistDir"
-    $Deployed = $true
 }
 
-if (-not $Deployed) {
-    $DefaultDist = if ($env:APPDATA) { Join-Path $env:APPDATA "Vencord\dist" } else { "Vencord\dist" }
-    Write-Host "No existing Vencord-injected Discord Desktop dist folder found (checked '$DefaultDist' and Discord app.asar)."
-    $Answer = Read-Host "Run Vencord installer now to inject into Discord Desktop? [Y/n]"
-    if ([string]::IsNullOrWhiteSpace($Answer) -or $Answer -match "^[Yy]") {
-        Push-Location $VencordDir
-        try {
-            Invoke-Pnpm inject
-        } finally {
-            Pop-Location
+if ($TargetVesktop) {
+    $RequiredVesktopFiles = @(
+        "vencordDesktopMain.js",
+        "vencordDesktopPreload.js",
+        "vencordDesktopRenderer.js",
+        "vencordDesktopRenderer.css"
+    )
+    foreach ($ReqFile in $RequiredVesktopFiles) {
+        $ReqPath = Join-Path $BuiltDistFull $ReqFile
+        if (-not (Test-Path $ReqPath)) {
+            Write-Host "Error: Expected Vesktop build output '$ReqPath' was not found." -ForegroundColor Red
+            exit 1
         }
-    } else {
-        Write-Host "Skipped injection. Run 'pnpm inject' inside '$VencordDir' when ready."
+    }
+
+    $VesktopDirs = Get-VesktopDataDirs -OverrideDir $VesktopDir
+    if ($VesktopDirs.Count -eq 0) {
+        Write-Host "Error: Could not find a Vesktop installation or config folder." -ForegroundColor Red
+        Write-Host "Launch Vesktop once so its config folder is created, or pass --vesktop-dir <path>."
+        exit 1
+    }
+
+    Stop-VesktopProcesses
+
+    $PrevStateFileEnv = $env:STATE_FILE
+    $PrevTargetVencordEnv = $env:TARGET_VENCORD_DIR
+    try {
+        foreach ($VDir in $VesktopDirs) {
+            $StatePath = Join-Path $VDir "state.json"
+            $env:STATE_FILE = $StatePath
+            $env:TARGET_VENCORD_DIR = $BuiltDistFull
+            & node -e '
+                const fs = require("fs");
+                const stateFile = process.env.STATE_FILE;
+                const vencordDir = process.env.TARGET_VENCORD_DIR;
+                let state = {};
+                if (fs.existsSync(stateFile)) {
+                    const raw = fs.readFileSync(stateFile, "utf8").replace(/^\uFEFF/, "").trim();
+                    if (raw.length > 0) {
+                        const parsed = JSON.parse(raw);
+                        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                            state = parsed;
+                        }
+                    }
+                }
+                state.vencordDir = vencordDir;
+                const tmpFile = stateFile + ".tmp";
+                fs.writeFileSync(tmpFile, JSON.stringify(state, null, 4) + "\n", "utf8");
+                fs.renameSync(tmpFile, stateFile);
+            '
+            if ($LASTEXITCODE -ne 0) {
+                throw "Failed to update Vesktop state.json at '$StatePath'."
+            }
+            Write-Host "Configured Vesktop in $VDir (vencordDir=$BuiltDistFull)"
+        }
+    } finally {
+        $env:STATE_FILE = $PrevStateFileEnv
+        $env:TARGET_VENCORD_DIR = $PrevTargetVencordEnv
     }
 }
 
 Write-Host ""
-Write-Host "Build complete! Launch Discord Desktop and enable AutoQuest in Settings -> Vencord -> Plugins." -ForegroundColor Green
+if ($TargetDiscord -and $TargetVesktop) {
+    Write-Host "Build complete! Launch Discord Desktop and Vesktop, then enable AutoQuest in Settings -> Vencord -> Plugins." -ForegroundColor Green
+} elseif ($TargetVesktop) {
+    Write-Host "Vesktop setup complete! Launch Vesktop and enable AutoQuest in Settings -> Vencord -> Plugins." -ForegroundColor Green
+} else {
+    Write-Host "Build complete! Launch Discord Desktop and enable AutoQuest in Settings -> Vencord -> Plugins." -ForegroundColor Green
+}
