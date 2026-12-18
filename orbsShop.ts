@@ -13,6 +13,7 @@ export const ORBS_SHOP_PATH = "/shop";
 export const NITRO_ORBS_SKU_ID = "1298745361602449479";
 export const DEFAULT_NITRO_ORBS_PRICE = 500;
 export const DEFAULT_NITRO_DAYS_PER_UNIT = 1;
+export const DEFAULT_BUY_DELAY_MS = 500;
 export const MAX_BUY_DELAY_MS = 2000;
 const BUY_DELAY_STORAGE_KEY = "vc-autoquest-orbs-delay-ms";
 
@@ -38,12 +39,12 @@ type OrbsStateListener = (state: OrbsShopState) => void;
 function readInitialBuyDelayMs(): number {
     try {
         const raw = window.localStorage?.getItem(BUY_DELAY_STORAGE_KEY);
-        if (raw == null) return 0;
+        if (raw == null) return DEFAULT_BUY_DELAY_MS;
         const parsed = Number(raw);
-        if (!Number.isFinite(parsed)) return 0;
+        if (!Number.isFinite(parsed)) return DEFAULT_BUY_DELAY_MS;
         return Math.max(0, Math.min(MAX_BUY_DELAY_MS, Math.round(parsed / 100) * 100));
     } catch {
-        return 0;
+        return DEFAULT_BUY_DELAY_MS;
     }
 }
 

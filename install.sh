@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
+if [ -z "${BASH_VERSION:-}" ] || [ "${POSIXLY_CORRECT+set}" = "set" ]; then
+    if command -v bash >/dev/null 2>&1; then
+        exec bash "$0" "$@"
+    fi
+fi
+
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -322,11 +328,8 @@ scan_linux_discord_asar_dists() {
         return 0
     fi
 
-    while IFS= read -r extracted_dir; do
-        if [ -n "$extracted_dir" ] && [ -d "$extracted_dir" ]; then
-            add_candidate_dist "$extracted_dir"
-        fi
-    done < <(node -e '
+    local extracted_output
+    extracted_output="$(node -e '
         const fs = require("fs");
         const path = require("path");
         for (const asar of process.argv.slice(1)) {
@@ -336,7 +339,15 @@ scan_linux_discord_asar_dists() {
                 if (m && m[1]) console.log(path.dirname(m[1]));
             } catch {}
         }
-    ' "${asar_files[@]}")
+    ' "${asar_files[@]}")"
+
+    while IFS= read -r extracted_dir; do
+        if [ -n "$extracted_dir" ] && [ -d "$extracted_dir" ]; then
+            add_candidate_dist "$extracted_dir"
+        fi
+    done <<EOF
+$extracted_output
+EOF
 }
 
 if [ "$TARGET_DISCORD" -eq 1 ]; then
