@@ -62,7 +62,7 @@ export function getQuestStore(): QuestsStoreType | null {
     }
 }
 
-const fetchCurrentQuestsNative = findByCodeLazy("QUESTS_FETCH_CURRENT_QUESTS_BEGIN") as () => Promise<unknown>;
+const fetchCurrentQuestsNative = findByCodeLazy('type:"QUESTS_FETCH_CURRENT_QUESTS_BEGIN"') as () => Promise<unknown>;
 const enrollInQuestNative = findByCodeLazy('type:"QUESTS_ENROLL_BEGIN",') as (
     questId: string,
     options: {
@@ -232,6 +232,9 @@ export function getAvailableRunnableQuests(completeStreamQuests: boolean, orbsOn
 
 export async function fetchCurrentQuests(): Promise<void> {
     try {
+        if (typeof fetchCurrentQuestsNative !== "function") {
+            throw new TypeError("fetchCurrentQuestsNative is not a function");
+        }
         await fetchCurrentQuestsNative();
     } catch (err) {
         logger.warn("fetchCurrentQuestsNative failed, falling back to RestAPI", err);
@@ -244,12 +247,15 @@ export async function fetchCurrentQuests(): Promise<void> {
 }
 
 type StateListener = (state: QuestProgressState | null) => void;
+export type ScanResult = { started: boolean; reason?: string };
 
 class QuestRunner {
     private runningQuestId: string | null = null;
     private activeState: QuestProgressState | null = null;
     private aborted = false;
     private scanning = false;
+    private suppressAutoScan = false;
+    private activeScanPromise: Promise<ScanResult> | null = null;
     private cleanupFns: Array<() => void> = [];
     private attemptedEnrollAt = new Map<string, number>();
     private failedQuestAt = new Map<string, number>();
@@ -262,6 +268,10 @@ class QuestRunner {
         return () => {
             this.listeners.delete(listener);
         };
+    }
+
+    public isAutoScanSuppressed(): boolean {
+        return this.suppressAutoScan;
     }
 
     public getState(): QuestProgressState | null {
@@ -333,16 +343,22 @@ class QuestRunner {
         }
     }
 
-    private async enrollInQuest(quest: Quest, taskName: SupportedTaskName): Promise<boolean> {
+    private async enrollInQuest(
+        quest: Quest,
+        taskName: SupportedTaskName
+    ): Promise<{ ok: boolean; usedRestFallback?: boolean; reason?: string }> {
         const now = Date.now();
         const lastAttempt = this.attemptedEnrollAt.get(quest.id);
         if (lastAttempt && now - lastAttempt < ENROLL_COOLDOWN_MS) {
-            return false;
+            return { ok: false, reason: "enrollment on cooldown" };
         }
         this.attemptedEnrollAt.set(quest.id, now);
 
         const questName = quest.config.messages.questName;
         logger.info(`Auto-accepting quest "${questName}" (${quest.id}, ${taskName})`);
+
+        let nativeType: string | undefined;
+        let nativeThrew = false;
 
         try {
             const questCTA = getQuestCTA();
@@ -359,38 +375,70 @@ class QuestRunner {
                 questContentCTA: cta,
                 sourceQuestContent: 11,
             });
+            nativeType = result?.type;
 
-            if (result?.type === "cancelled") {
+            if (nativeType === "cancelled") {
                 logger.warn(`Enrollment cancelled for "${questName}" (possible captcha prompt).`);
-                return false;
+                return { ok: false, reason: "enrollment cancelled (possible captcha)" };
+            }
+            if (nativeType === "previous_in_flight_request") {
+                const ok = await this.abortableSleep(1000);
+                if (!ok) return { ok: false, reason: "aborted" };
+                const inFlightUpdated = getQuestStore()?.getQuest(quest.id) ?? quest;
+                if (inFlightUpdated.userStatus?.enrolledAt) {
+                    return { ok: true };
+                }
             }
         } catch (err) {
+            nativeThrew = true;
             logger.warn(`enrollInQuestNative failed for "${questName}", trying RestAPI fallback`, err);
-            try {
-                await RestAPI.post({
-                    url: `/quests/${quest.id}/enroll`,
-                    body: { location: 11, is_targeted: false },
-                });
-            } catch (apiErr) {
-                logger.warn(`RestAPI enroll failed for "${questName}"`, apiErr);
-                return false;
-            }
         }
 
-        const updated = getQuestStore()?.getQuest(quest.id) ?? quest;
-        return Boolean(updated.userStatus?.enrolledAt);
+        const afterNative = getQuestStore()?.getQuest(quest.id) ?? quest;
+        if (nativeType === "success" || afterNative.userStatus?.enrolledAt) {
+            return { ok: true };
+        }
+
+        if (nativeThrew || nativeType !== undefined) {
+            logger.warn(`enrollInQuestNative did not enroll "${questName}" (type=${nativeType ?? "threw"}), trying RestAPI fallback`);
+        }
+
+        try {
+            await RestAPI.post({
+                url: `/quests/${quest.id}/enroll`,
+                body: { location: 11, is_targeted: false },
+            });
+            return { ok: true, usedRestFallback: true };
+        } catch (apiErr) {
+            const e = apiErr as { status?: number; body?: { message?: string }; message?: string } | undefined;
+            const detail =
+                typeof e?.body?.message === "string" && e.body.message.trim().length > 0
+                    ? e.body.message.trim()
+                    : e?.status
+                        ? `HTTP ${e.status}`
+                        : e?.message || "enroll failed";
+            logger.warn(`RestAPI enroll failed for "${questName}": ${detail}`, apiErr);
+            return { ok: false, reason: detail };
+        }
     }
 
-    public async scanAndProcess(options: QuestRunnerOptions): Promise<void> {
-        if (this.aborted || this.scanning) return;
-        const quests = getAllQuests();
-        if (quests.length === 0) {
-            logger.info("scanAndProcess: 0 quests in QuestStore.");
-            return;
+    public async scanAndProcess(
+        options: QuestRunnerOptions,
+        { manual = false }: { manual?: boolean } = {}
+    ): Promise<ScanResult> {
+        if (this.aborted) return { started: false, reason: "aborted" };
+        if (this.scanning && this.activeScanPromise) {
+            return await this.activeScanPromise;
         }
+        if (this.scanning) return { started: false, reason: "scan already in progress" };
 
-        this.scanning = true;
-        try {
+        const runScan = async (): Promise<ScanResult> => {
+            const quests = getAllQuests();
+            if (quests.length === 0) {
+                logger.info("scanAndProcess: 0 quests in QuestStore.");
+                return { started: false, reason: "no quests loaded in QuestStore" };
+            }
+
             this.notifyClaimableQuests(options);
 
             const skippedTasks: string[] = [];
@@ -414,22 +462,44 @@ class QuestRunner {
 
             logger.info(`scanAndProcess: total=${quests.length}, enrollable=${enrollable.length}${skippedTasks.length ? `, unsupported=[${skippedTasks.join("; ")}]` : ""}`);
 
+            let usedRestFallback = false;
+            let enrolledCount = 0;
+            let lastEnrollError: string | undefined;
+
             if (options.autoAccept) {
                 for (const [index, quest] of enrollable.entries()) {
-                    if (this.aborted) return;
+                    if (this.aborted) return { started: false, reason: "aborted" };
                     if (index > 0) {
                         const ok = await this.abortableSleep(1500);
-                        if (!ok) return;
+                        if (!ok) return { started: false, reason: "aborted" };
                     }
                     const task = getSupportedTask(quest);
                     if (task) {
-                        await this.enrollInQuest(quest, task);
+                        const res = await this.enrollInQuest(quest, task);
+                        if (res.ok) {
+                            enrolledCount++;
+                            if (res.usedRestFallback) usedRestFallback = true;
+                        } else if (res.reason) {
+                            lastEnrollError = res.reason;
+                        }
                     }
                 }
             }
 
             if (!options.autoComplete || this.runningQuestId !== null || this.aborted) {
-                return;
+                return {
+                    started: this.runningQuestId !== null,
+                    reason: this.aborted ? "aborted" : this.runningQuestId !== null ? undefined : "autoComplete disabled",
+                };
+            }
+
+            const hasPendingStoreSync = enrollable.some(q => {
+                const updated = getQuestStore()?.getQuest(q.id);
+                return Boolean(updated && !updated.userStatus?.enrolledAt);
+            });
+            if (usedRestFallback || (enrolledCount > 0 && hasPendingStoreSync)) {
+                await fetchCurrentQuests();
+                if (this.aborted) return { started: false, reason: "aborted" };
             }
 
             const refreshed = getAllQuests();
@@ -446,7 +516,12 @@ class QuestRunner {
             });
 
             logger.info(`scanAndProcess: runnable=${runnable.length}`);
-            if (runnable.length === 0) return;
+            if (runnable.length === 0) {
+                return {
+                    started: false,
+                    reason: lastEnrollError ?? "no enrolled runnable quests available",
+                };
+            }
 
             // Prioritize automatic non-stream quests before STREAM_ON_DESKTOP
             runnable.sort((a, b) => {
@@ -458,13 +533,22 @@ class QuestRunner {
             });
 
             const nextQuest = runnable[0];
-            void this.runQuest(nextQuest, options);
-        } finally {
+            void this.runQuest(nextQuest, options, manual);
+            return { started: true };
+        };
+
+        this.scanning = true;
+        const promise = runScan().finally(() => {
             this.scanning = false;
-        }
+            if (this.activeScanPromise === promise) {
+                this.activeScanPromise = null;
+            }
+        });
+        this.activeScanPromise = promise;
+        return await promise;
     }
 
-    private async runQuest(quest: Quest, options: QuestRunnerOptions): Promise<void> {
+    private async runQuest(quest: Quest, options: QuestRunnerOptions, manual = false): Promise<void> {
         if (this.aborted || this.runningQuestId !== null) return;
         const taskName = getSupportedTask(quest);
         const taskConfig = getTaskConfig(quest);
@@ -526,6 +610,12 @@ class QuestRunner {
 
         if (!completed && !this.aborted) {
             this.failedQuestAt.set(quest.id, Date.now());
+            if (manual) {
+                showToast({
+                    text: `AutoQuest: "${questName}" failed to start or complete — check DevTools console for details.`,
+                    variant: "critical",
+                });
+            }
         }
 
         if (completed && !this.aborted) {
@@ -1114,6 +1204,10 @@ class QuestRunner {
     }
 
     public async forceRunAvailableQuests(options: QuestRunnerOptions): Promise<void> {
+        if (this.activeScanPromise) {
+            await this.activeScanPromise;
+        }
+
         if (this.runningQuestId !== null && this.activeState) {
             const pct = this.activeState.secondsNeeded > 0
                 ? Math.min(100, Math.floor((this.activeState.secondsDone / this.activeState.secondsNeeded) * 100))
@@ -1134,30 +1228,46 @@ class QuestRunner {
             variant: "default",
         });
 
-        await fetchCurrentQuests();
-        if (this.aborted) return;
+        this.suppressAutoScan = true;
+        let scanResult: ScanResult = { started: false };
+        try {
+            await fetchCurrentQuests();
+            if (this.aborted) return;
 
-        const available = getAvailableRunnableQuests(options.completeStreamQuests, options.orbsOnly);
-        if (available.length === 0) {
+            const available = getAvailableRunnableQuests(options.completeStreamQuests, options.orbsOnly);
+            if (available.length === 0) {
+                showToast({
+                    text: options.orbsOnly
+                        ? "AutoQuest: no available Orbs quests to run right now."
+                        : "AutoQuest: no available quests to run right now.",
+                    variant: "default",
+                });
+                return;
+            }
+
             showToast({
-                text: options.orbsOnly
-                    ? "AutoQuest: no available Orbs quests to run right now."
-                    : "AutoQuest: no available quests to run right now.",
-                variant: "default",
+                text: `AutoQuest: starting ${available.length} available quest${available.length > 1 ? "s" : ""}...`,
+                variant: "success",
             });
-            return;
+
+            scanResult = await this.scanAndProcess(
+                {
+                    ...options,
+                    autoAccept: true,
+                    autoComplete: true,
+                },
+                { manual: true }
+            );
+        } finally {
+            this.suppressAutoScan = false;
         }
 
-        showToast({
-            text: `AutoQuest: starting ${available.length} available quest${available.length > 1 ? "s" : ""}...`,
-            variant: "success",
-        });
-
-        await this.scanAndProcess({
-            ...options,
-            autoAccept: true,
-            autoComplete: true,
-        });
+        if (!scanResult.started && this.runningQuestId === null && !this.aborted) {
+            showToast({
+                text: `AutoQuest: could not start quest (${scanResult.reason ?? "unknown error"}).`,
+                variant: "critical",
+            });
+        }
     }
 
     public stop() {

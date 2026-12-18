@@ -133,6 +133,7 @@ function getRunnerOptions() {
 function triggerScan() {
     if (!isStarted) return;
     syncSidebarQuestBadge();
+    if (questRunner.isAutoScanSuppressed()) return;
     void questRunner.scanAndProcess(getRunnerOptions());
 }
 
